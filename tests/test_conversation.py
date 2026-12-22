@@ -309,7 +309,7 @@ class LiveTags(Shop):
         self.assertEqual([(r["tag"], r["origin"]) for r in rows], [("replies_fast", "real"), ("asks_about_price", "simulated")])
         self.assertTrue(rows[1]["note"].startswith("conversation message "))
         self.assertIsNone(rows[1]["evidence_message_id"])
-        self.assertIn("tags: replies_fast (high, real); Asks about price (high, simulated)", self.user(1))   # seen before the reply
+        self.assertIn("- replies fast (high, real)\n- Asks about price (high, simulated)", self.user(1))    # seen before the reply (piece T3: one line per tag)
 
     def test_without_an_approved_list_no_tagger_is_called(self):
         ctx = self.ctx(reply())

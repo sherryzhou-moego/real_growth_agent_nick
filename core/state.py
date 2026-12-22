@@ -58,6 +58,7 @@ PLAN_LABELS = {
 TALK_LABELS = {          # how a conversation ended (core/conversation.py, core/simulator.py)
     "booked": "Booked", "handed_off": "Handed off to a person", "opted_out": "Opted out", "declined": "Not interested",
     "link_sent": "Booking link sent", "went_quiet": "The customer went quiet", "no_reply": "No reply",
+    "needs_you": "Goes straight to you: the status or a tag stops the agent",        # piece T3
 }
 CHANNEL_LABELS = {"call": "call", "text": "text", "email": "email"}
 CONSENT_LABELS = {
@@ -161,7 +162,7 @@ def schedule_state(schedule, bookings, briefs, clock_time) -> dict:
 
 def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, content=None, actions=None, memory=None,
                 schedule=None, bookings=None, tags=None, tag_labels=None, tag_summary=None, talks=None, chats=None,
-                groomers=None, tag_needs=None, statuses=None, status_labels=None) -> dict:
+                groomers=None, tag_needs=None, statuses=None, status_labels=None, held=None) -> dict:
     """monitor = the dict in leads.json; con = the snapshot (read-only).
 
     plan = core.planner.evaluate(...) and content = the shop content it used; without them the
@@ -191,7 +192,7 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
         return {"at_min": minutes(local), "at_local": local.strftime("%Y-%m-%d %H:%M")}
 
     decisions = plan["leads"] if plan else {}
-    queue = []
+    queue, asks = [], []
     worked = [x for x in monitor["leads"] if x.get("in_task", x["worked"])]      # the task's leads: open ones and closed ones
     ids = [x["customer_id"] for x in worked]
     marks = ",".join("?" * len(ids)) or "NULL"
@@ -286,6 +287,39 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             "attitude": mask(persona.get("label") or persona.get("attitude") or "") if persona else "",
             "turns": sum(1 for r in said if r["sender"] == "customer"),
         }
+        # Piece T3: what only the user can decide for this lead (docs/tag-change-plan.md, changes B and G).
+        #   stop     a "do not contact" tag: the user confirms it (the lead is then suppressed) or says it is not one
+        #   status   angry, an open complaint or a tag with the rule hand_off: the lead goes straight to the user
+        #   reply    a reply the agent wrote that waits for the user (an unhappy customer)
+        # Every text is masked; a held reply has its names filled in locally, like a draft.
+        page_tags = shop_tags.page_tags(con, tags[cid], tag_labels or {}, tz, tag_needs) if tags and cid in tags else None
+        page_status = shop_tags.page_status(con, (statuses or {}).get(cid), status_labels or {}, tz, (chats or {}).get(cid, ()))
+        care, needs = (d or {}).get("care"), []
+        fill_reply = lambda t: mask(render(t, shop, first_name if names.get(cid) else "", my_pets[0]["name"] if my_pets else ""))
+        if care and shown in OPEN_STATES + ("handed_off",):
+            said_by_id = {str(r["id"]): r for r in said}
+            for p in care["stop_pending"] if shown in OPEN_STATES and not x.get("opt_out") else ():
+                tag = next((t for t in page_tags or () if t["key"] == p["tag"] and t["origin"] == p["origin"]), None)
+                behind = (tag or {}).get("evidence")
+                if behind is None and p["note"].startswith("conversation message "):
+                    row = said_by_id.get(p["note"].rsplit(" ", 1)[-1])
+                    behind = {"text": row["text"], "from": "customer", "at_local": row["at_local"]} if row else None
+                needs.append({"kind": "stop", "title": f"Tagged “{(tag or {}).get('label') or p['tag']}”: is it a stop request?",
+                              "detail": "Nothing is drafted for this lead until you answer. Confirm: the lead joins the local "
+                                        "suppression list. Not a stop request: the tag is removed and the follow-up goes on.",
+                              "origin": p["origin"], "confidence": (tag or {}).get("confidence", ""), "evidence": behind})
+            reason = guardrails.hand_off_reason(care)
+            if reason:
+                needs.append({"kind": "status", "reason": reason, "title": guardrails.REASON_LABELS[reason],
+                              "detail": "The agent does not reply and drafts nothing. Clear the status in the lead's drawer once you have dealt with it.",
+                              "origin": care["status_origin"] or "", "evidence": (page_status or {}).get("evidence") if reason != "tag_hand_off" else None})
+        for h in held or ():
+            if h["customer_id"] == cid and h["status"] == "held":
+                needs.append({"kind": "reply", "id": h["id"], "title": guardrails.REASON_LABELS.get(h["why"], h["why"]),
+                              "detail": "Approve delivers it to the simulated customer (or to you, typing as the customer). Nothing is sent.",
+                              "origin": h["origin"], "why": h["why"], "action": h["action"], "text": fill_reply(h["text"]),
+                              "evidence": None, **clock_time(h["at"])})
+        asks.extend({**n, "lead_id": f"c{cid}", "first_name": first_name, "pet": my_pets[0]["name"] if my_pets else ""} for n in needs)
         leads.append({
             "id": f"c{cid}",
             "customer_id": cid,
@@ -322,10 +356,13 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             # None = this lead has not been tagged yet.
             # Piece T2: each tag also carries its specifics (days, part_of_day, detail, `specifics` in words,
             # `specifics_missing`).
-            "tags": (shop_tags.page_tags(con, tags[cid], tag_labels or {}, tz, tag_needs) if tags and cid in tags else None),
+            "tags": page_tags,
             # Piece T2: the customer's one status, apart from the tags: {key, label, origin, open_complaint,
             # since_local, cleared, evidence}. None = unknown (the customer wrote nothing, or not tagged yet).
-            "status": shop_tags.page_status(con, (statuses or {}).get(cid), status_labels or {}, tz, (chats or {}).get(cid, ())),
+            "status": page_status,
+            # Piece T3: this lead's "Needs you" items (see above). `has_pet`: for "No messages yet", what is known.
+            "needs_you": needs,
+            "has_pet": bool(x.get("has_pet")),
             "events": events,
             "talk": talk,
             "chat": said,
@@ -385,6 +422,10 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
         # The approval queue: every draft, oldest send time first. One with `awaiting_rewrite` is not
         # waiting for the user any more: it waits for a rewrite.
         "queue": queue,
+        # Piece T3: what only the user can decide, beside the drafts: "do not contact" tags to confirm, leads
+        # that go straight to the user by status, and replies that wait. `held_by_status`: leads per rule.
+        "needs_you": asks,
+        "held_by_status": _count(b["reason"] for l in blocked for b in l["plan"]["blocked"] if b["guardrail"] == "status"),
         # The shop's memory file (core/memory.py), newest first: the user's edits, rejection reasons and
         # comments. No customer data in it.
         "memory": {
@@ -462,7 +503,8 @@ def write_state(shop: Shop, rebuild_leads=True) -> dict:
                             schedule=schedule, bookings=led.bookings(), tags=led.tags(), tag_labels=shop_tags.labels(shop),
                             tag_summary=tag_summary, talks={t["customer_id"]: t for t in led.talks()}, chats=chats,
                             groomers=groomers, tag_needs=shop_tags.needs_of(tag_list["tags"] if tag_list else []),
-                            statuses=led.statuses(), status_labels=shop_tags.status_labels(shop))
+                            statuses=led.statuses(), status_labels=shop_tags.status_labels(shop),
+                            held=led.held(statuses=["held"]))
     finally:
         con.close()
         led.close()

@@ -2,7 +2,7 @@
 
 Read this when you schedule or build the changes that make lead tags usable by the agent (a note on a tag, one status per customer, email cleaning, leads with no messages, the channel table, an action per tag, lead priority), or need the reason behind one of them.
 
-Written 2026-12-22 from the user's review of the tag list. Pieces T1 and T2 are built (2026-12-22); the rest is a plan, not built. Nothing here changes a hard constraint: nobody real is contacted, nothing is written to MoeGo, real and simulated rows never mix, guardrails are code, phones and emails never go to the model. Counts only; all counts are from the local snapshot (581 leads, 346 booked). Chinese twin: `tag-change-plan.zh.md` (for the user only).
+Written 2026-12-22 from the user's review of the tag list. Pieces T1, T2 and T3 are built (2026-12-22); T4 is a plan, not built. Nothing here changes a hard constraint: nobody real is contacted, nothing is written to MoeGo, real and simulated rows never mix, guardrails are code, phones and emails never go to the model. Counts only; all counts are from the local snapshot (581 leads, 346 booked). Chinese twin: `tag-change-plan.zh.md` (for the user only).
 
 ## 1. Summary
 
@@ -24,7 +24,7 @@ Recommended order, after piece 7b is committed:
 |---|---|---|---|
 | T1 (**built** 2026-12-22, see `handover/piece-t1-handover.md`) | C, F and the history table of H | All are code only, small, and touch no rule. C must be in place before the leads are tagged again. The history table is the same kind of work as F: booking rates per group | none (C only changes the text that goes in) |
 | T2 (**built** 2026-12-22, see `handover/piece-t2-handover.md`) | A, B (the data half) and the new `tags.yaml` format of G | One change to the tagger's answer, one ledger change, one re-run of `tags --run` | tagger |
-| T3 | B (the rules half), G (the actions), E | Everything that makes the agent behave differently: guardrails, planner, the writer and the reply call | write a timed message, reply |
+| T3 (**built** 2026-12-22, see `handover/piece-t3-handover.md`) | B (the rules half), G (the actions), E | Everything that makes the agent behave differently: guardrails, planner, the writer and the reply call | write a timed message, reply |
 | T4 | H (the bands, the reason line, the sorted list in the page) | Its own piece. It needs the status and the exclusions of T3 and the tag specifics of T2, and it changes no model call | none |
 
 T1 and T2 should come before piece 8, because the Ask panel reads tags, statuses and the channel table. T3 can come before or after piece 8; the recommendation is before, since it changes the conversations the Ask panel will be asked about. T4 comes after T3 and can wait until after piece 8.
@@ -281,6 +281,8 @@ Proposal for the 23 tags now in `tags.yaml`, for the user to edit:
 
 Result: 5 statuses and all 18 tags kept. 15 tags have an action, 4 of those with a code rule ("Complained before", "Asked not to contact", "Not booking now", "Limited times"); 3 tags are a description only.
 
+**As built in T3 (2026-12-22), where it differs from the table above.** A fifth rule name, `quote_price`, was added and set on "Asks about price": code needs to know which tag lets a timed message state a price, and no tag key of one shop is written into code. The service is known only once a conversation has settled it (no lead record holds one), so on today's real leads no timed message states a price yet. Each playbook step has a `kind`; all three later steps are `nudge`, as section 4 says, so the `no_nudge` rule blocks the day 30 email too, although the proposed action sentence for "Not booking now" promises one check-in at the last step. A third kind, `check_in`, exists for that: set it on `day_30_email` in `playbooks/new-lead.yaml` and a `no_nudge` lead still gets that message (an unhappy customer does not). For an unhappy customer the agent's reply is held together with what it wanted to do: a booking is made only when the user approves the confirmation. Details: `handover/piece-t3-handover.md`.
+
 **Where the actions go.** The reply call gets, per tag the lead has: label, specifics, action. The writer gets the same, which is new (section 10). Tags and actions never override a guardrail: a "prefers phone" tag does not allow a call without consent, and a price in a timed message must pass the same price check as a reply (`check_quote`, to be run on timed messages too; today it runs on replies only).
 
 **Constraints touched.** No new way onto the suppression list is decided by a model: `confirm_stop` only holds the lead and asks the user, and the user's confirmation is what suppresses. The existing guardrail is unchanged: a real STOP word found by code (`guardrails.is_stop_message`) and the blocked flag still suppress at once, with no confirmation, and in a simulated or typed conversation the reply call's `record_opt_out` action works as today. Plan 1.3 says a timed message does not name a service; "asks about price" changes that for leads where the service is known, and 1.3 must say so.
@@ -470,7 +472,7 @@ Re-runs after the build, with rough call counts:
 | After T1, only if the user wants a fresh list | `tags --propose --again` | 5, about $0.50. Not recommended |
 | After T2 | `tags --run --again` | 242 on the small model (20 of them repeat calls already made). **Done 2026-12-22**: 245 calls with a first trial of 3, 0 failed, 0 refused; 65,580 input, 42,071 output, 737,856 cache-read and 3,024 cache-write tokens, about $0.04 at the list prices of `claude-haiku-5-5` |
 | After T2 | `tags --review` | 0. The user reviews 30 again, now with specifics and status |
-| After T3 | `plan`, then `write` | 0 for `plan`; one call per waiting draft that changes, at most 16 |
+| After T3 | `plan`, then `write` | 0 for `plan`; one call per waiting draft that changes, at most 16. **Not run on the real ledger** (it holds drafts waiting for the user); `plan --dry-run` there on 2026-12-22: the rules withdraw 0 waiting drafts |
 | After T2 | `leads --signals` | 0. Prints the tag rows of section 9.2 beside the code-only ones |
 | After T4 | `leads --monitor` | 0. Leads per band |
 | After T3 | `simulate --reset`, then `simulate --auto-approve`, on a copy of the ledger as in piece 7a | about 110 (piece 7a's run: 111 calls, about $0.65) |

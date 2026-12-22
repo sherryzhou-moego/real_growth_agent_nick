@@ -60,7 +60,10 @@ _MESSAGE_WRITE = re.compile(r"^/api/messages/([1-9]\d{0,11})/write$")
 _KEY = "/api/key"
 _BOOKINGS = "/api/bookings"
 _BOOKING_CANCEL = re.compile(r"^/api/bookings/([1-9]\d{0,11})/cancel$")
-_LEAD_CHAT = re.compile(r"^/api/leads/c([1-9]\d{0,15})/(say|hand-back|advance|clear-status)$")      # piece 7b; the id is a lead's id from the page
+# Piece 7b; the id is a lead's id from the page. Piece T3 added the last five: the user's answer to a
+# "do not contact" tag, and to a reply that waits for approval.
+_LEAD_CHAT = re.compile(r"^/api/leads/c([1-9]\d{0,15})/(say|hand-back|advance|clear-status|confirm-stop|not-a-stop|"
+                        r"approve-reply|edit-reply|reject-reply)$")
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -203,8 +206,16 @@ class Handler(SimpleHTTPRequestHandler):
                 if not isinstance(body, dict) or set(body) != {"text"} or not isinstance(body["text"], str):
                     return self._refuse(400, "bad_fields", "Send the message as the one text field `text`")
                 return self._json(200, chat.say(self.shop, customer_id, body["text"]))
+            if action in ("edit-reply", "reject-reply"):       # piece T3: the edited reply, or the reason for rejecting it
+                if not isinstance(body, dict) or set(body) != {"text"} or not isinstance(body["text"], str) or len(body["text"]) > 1000:
+                    return self._refuse(400, "bad_fields", "Send the one text field `text`, at most 1,000 characters")
+                return self._json(200, chat.held(self.shop, customer_id, action.split("-")[0], text=body["text"]))
             if body != {}:
                 return self._refuse(400, "bad_fields", "This takes no fields")
+            if action == "approve-reply":      # piece T3: local rows only; every guardrail runs again before anything is stored
+                return self._json(200, chat.held(self.shop, customer_id, "approve"))
+            if action in ("confirm-stop", "not-a-stop"):       # piece T3: the user's own answer; a tag alone never suppresses
+                return self._json(200, chat.stop(self.shop, customer_id, action == "confirm-stop"))
             if action == "clear-status":       # piece T2: the user's own action on a local row; no model, nobody contacted
                 return self._json(200, tags.clear_status(self.shop, customer_id))
             return self._json(200, (chat.hand_back if action == "hand-back" else chat.advance)(self.shop, customer_id))

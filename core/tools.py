@@ -19,7 +19,7 @@ dates are written "Tue Dec 29", times "10:00 AM".
 import sqlite3
 from datetime import datetime
 
-from core import approval, memory, slots
+from core import approval, handling, memory, slots
 from core.leads import LEAD_SOURCES
 from core.shop import Shop
 
@@ -80,6 +80,10 @@ def get_lead_card(shop: Shop, con: sqlite3.Connection, lead: dict, token: str, n
                                              if lead.get("last_inbound_at") else None),
         "consent": CONSENT_LABELS.get(lead.get("consent_tier"), lead.get("consent_tier") or ""),
         "pets": pets,
+        # Piece T3 (change E): MoeGo's automatic "finish your booking" text already went out, and how long ago.
+        # None = it did not. So the agent does not repeat the same push.
+        "days_since_recovery_text": (_days_between(now, lead["first_recovery_text_at"])
+                                     if lead.get("got_recovery_text") and lead.get("first_recovery_text_at") else None),
     }
 
 
@@ -98,6 +102,9 @@ def card_text(card: dict, messages_shown=False) -> str:
     lines.append(f"messages from the customer: {card['customer_messages_so_far']}"
                  + (f" (the last one {card['days_since_last_customer_message']} days ago{'' if messages_shown else '; you cannot see what it said'})"
                     if card["days_since_last_customer_message"] is not None else ""))
+    if card.get("days_since_recovery_text") is not None:
+        lines.append(f"automatic booking-recovery text already sent: yes, {card['days_since_recovery_text']} days ago "
+                     "(a link-only push from the booking system; do not repeat it)")
     if card["consent"]:
         lines.append(f"consent: {card['consent']}")
     if not card["pets"]:
@@ -114,20 +121,28 @@ def card_text(card: dict, messages_shown=False) -> str:
     return "\n".join(lines)
 
 
-def pick_slots(view: dict, limit=MAX_SLOTS) -> list:
-    """A few open times from slots.view: per day the first morning and the first afternoon start."""
-    out = []
+def pick_slots(view: dict, limit=MAX_SLOTS, prefer=None) -> list:
+    """A few open times from slots.view: per day the first morning and the first afternoon start.
+    prefer (piece T3, tag rule prefer_slots): {"days", "part_of_day"} of a "limited times" tag. The open
+    times that match come first, from all 14 days, and are marked `fits`."""
+    first, rest = [], []
     for day in view["days"]:
         starts = sorted({s for st in day["staff"] for s in st["starts"]})
         chosen = [next((s for s in starts if s < 720), None), next((s for s in starts if s >= 720), None)]
-        for s in chosen:
-            if s is not None and len(out) < limit:
-                out.append({"id": f"S{len(out) + 1}", "day": day["day"], "start_min": s, "label": f"{day['label']} at {_clock(s)}"})
+        match = next((s for s in starts if handling.fits(day["day"], s, prefer)), None) if prefer else None
+        if match is not None:
+            first.append((day, match, True))
+        rest += [(day, s, False) for s in chosen if s is not None and s != match]
+    out = []
+    for day, s, good in (first + rest)[:limit]:
+        out.append({"id": f"S{len(out) + 1}", "day": day["day"], "start_min": s, "label": f"{day['label']} at {_clock(s)}",
+                    "fits": good})
     return out
 
 
-def get_open_slots(shop: Shop, con: sqlite3.Connection, as_of_utc: str, taken=(), clock: int = None, tz=None) -> dict:
-    """{"available", "verified", "slots": [{"id", "label", ...}]}. Not available = offer no time."""
+def get_open_slots(shop: Shop, con: sqlite3.Connection, as_of_utc: str, taken=(), clock: int = None, tz=None, prefer=None) -> dict:
+    """{"available", "verified", "slots": [{"id", "label", ...}]}. Not available = offer no time.
+    prefer: see `pick_slots`; the result then also says what the customer's times are (`prefer`)."""
     from zoneinfo import ZoneInfo
     from core import catalog as shop_catalog, content as shop_content
     try:
@@ -135,14 +150,19 @@ def get_open_slots(shop: Shop, con: sqlite3.Connection, as_of_utc: str, taken=()
                           slots.local_now(as_of_utc, tz or ZoneInfo(shop.timezone), clock), taken)
     except (ValueError, sqlite3.OperationalError, SystemExit) as err:
         return {"available": False, "verified": False, "slots": [], "why": str(err)}
-    return {"available": True, "verified": bool(view["verified"]), "slots": pick_slots(view)}
+    return {"available": True, "verified": bool(view["verified"]), "slots": pick_slots(view, prefer=prefer),
+            "prefer": (prefer or {}).get("words", "")}
 
 
 def slots_text(open_slots: dict) -> str:
     if not open_slots["slots"]:
         return "open first-visit times: none to offer. Do not offer a time; invite a reply instead."
     lines = ["open first-visit times (real; refer to them by id, at most two):"]
-    lines += [f"{s['id']}: {s['label']}" for s in open_slots["slots"]]
+    lines += [f"{s['id']}: {s['label']}" + (" (fits the customer's times)" if s.get("fits") else "") for s in open_slots["slots"]]
+    if open_slots.get("prefer"):
+        lines.append(f"the customer's times, from a tag: {open_slots['prefer']}. "
+                     + ("Offer only the times marked as fitting." if any(s.get("fits") for s in open_slots["slots"])
+                        else "No open time in the next 14 days fits: say so and offer the nearest."))
     if not open_slots["verified"]:
         lines.append("these times are unverified: say the shop will confirm the time.")
     return "\n".join(lines)

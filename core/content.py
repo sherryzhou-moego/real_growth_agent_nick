@@ -27,6 +27,7 @@ class Step:
     after: str
     wait_minutes: int
     first_contact: bool = False
+    kind: str = "nudge"          # piece T3: first_contact, nudge or check_in; the status guardrail reads it
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ class Content:
     templates: dict              # step id -> placeholder text
     rules: dict                  # rules.yaml as written, for the pieces that read the rest of it
     tone: str = ""               # playbooks/new-lead.md: tone and wording guidance, for the model (piece 5)
+    tag_list: object = None      # piece T3: tags.yaml as core.tags.load_list gives it (each tag's action and rule), or None
 
     @property
     def step_ids(self):
@@ -56,7 +58,11 @@ def parse(playbook: dict, rules: dict, templates: dict) -> Content:
         step = Step(id=raw["id"], label=raw.get("label", raw["id"]), channel=raw["channel"],
                     for_states=tuple(raw["for_states"]), after=raw["after"],
                     wait_minutes=int(wait.get("minutes", 0) + wait.get("hours", 0) * 60 + wait.get("days", 0) * 1440),
-                    first_contact=bool(raw.get("first_contact", False)))
+                    first_contact=bool(raw.get("first_contact", False)),
+                    # A step with no `kind` is a first contact when it is marked so, else a nudge: the careful reading.
+                    kind=raw.get("kind") or ("first_contact" if raw.get("first_contact") else "nudge"))
+        if step.kind not in guardrails.STEP_KINDS:
+            raise ValueError(f"step {step.id}: kind must be one of {guardrails.STEP_KINDS}")
         if step.channel not in guardrails.CHANNELS:
             raise ValueError(f"step {step.id}: channel must be one of {guardrails.CHANNELS}")
         if step.after not in ANCHORS:
@@ -93,6 +99,8 @@ def load(shop: Shop) -> Content:
     except (ValueError, KeyError) as err:
         raise SystemExit(f"Shop content for {shop.slug} is not usable: {err}")
     tone = folder / "playbooks" / "new-lead.md"      # optional: guidance for the model, not a rule code checks
+    from core import tags as shop_tags               # here, not at the top: core.tags imports this module's users
+    parsed = replace(parsed, tag_list=shop_tags.load_list(shop))
     return replace(parsed, tone=tone.read_text().strip()) if tone.is_file() else parsed
 
 

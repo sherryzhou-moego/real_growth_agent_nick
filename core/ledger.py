@@ -64,7 +64,11 @@ USER_REJECT = "user: "                 # prefix of timed_messages.reason when th
 REWRITTEN = "rewritten: "              # prefix when a rewrite replaced it (piece 5 writes the new draft)
 BOOKING_ORIGINS = ("simulated", "typed")  # a local booking is never real
 BOOKING_STATUSES = ("booked", "cancelled")
-SCHEMA_VERSION = "9"
+SCHEMA_VERSION = "10"
+# Piece T3 (docs/tag-change-plan.md, changes B and G).
+HELD_STATUSES = ("held", "approved", "rejected", "withdrawn")     # a reply that waits for the user, and how it ended
+STOP_DECISIONS = ("confirmed", "not_a_stop")                      # the user's answer to a "do not contact" tag
+CONFIRMED = "confirmed"                # the "origin" of a suppression the user confirmed by hand (`suppression`)
 # Columns added to timed_messages after version 1; added to an older file on open (`_migrate`).
 # sim = 1: queued by a simulation run on a lead's own clock (piece 7a), so `reset_simulated` may remove it.
 _ADDED_COLUMNS = {"original_text": "TEXT", "rewrite_requested": "INTEGER NOT NULL DEFAULT 0", "rewrite_of": "INTEGER",
@@ -289,6 +293,35 @@ CREATE TABLE IF NOT EXISTS conversations (          -- piece 7a: one row per lea
     paused INTEGER NOT NULL DEFAULT 0,              -- piece 7b: 1 while the user types as this customer; the simulator waits
     updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS held_replies (           -- piece T3: a reply that waits for the user (an unhappy customer,
+    id INTEGER PRIMARY KEY,                         -- or a "do not contact" tag the user has not answered yet)
+    customer_id INTEGER NOT NULL,
+    origin TEXT NOT NULL CHECK (origin IN {BOOKING_ORIGINS}),   -- the conversation's: simulated or typed, never real
+    channel TEXT NOT NULL DEFAULT 'text',
+    text TEXT NOT NULL,                             -- keeps its placeholders: no names
+    original_text TEXT,                             -- the agent's wording, when the user edited it
+    action TEXT NOT NULL DEFAULT 'reply',           -- what the agent wanted to do: reply, send_link, mark_declined, book_slot
+    payload TEXT NOT NULL DEFAULT '',               -- JSON: the slot and the service of a book_slot, the reason of a mark_declined
+    why TEXT NOT NULL,                              -- status_unhappy or stop_unconfirmed
+    status TEXT NOT NULL DEFAULT 'held' CHECK (status IN {HELD_STATUSES}),
+    actor TEXT NOT NULL DEFAULT '',                 -- who decided: user, or simulate (`simulate --auto-approve`)
+    note TEXT NOT NULL DEFAULT '',
+    at INTEGER NOT NULL,                            -- on the lead's own clock
+    created_at INTEGER NOT NULL,
+    decided_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS held_replies_lead ON held_replies (customer_id);
+CREATE TABLE IF NOT EXISTS stop_reviews (           -- piece T3: the user's answer to a tag with the rule confirm_stop.
+    id INTEGER PRIMARY KEY,                         -- A tag alone never suppresses a lead: only a `confirmed` row here does
+    customer_id INTEGER NOT NULL,
+    tag TEXT NOT NULL,
+    origin TEXT NOT NULL CHECK (origin IN {ORIGINS}),           -- the tag row's origin; a simulated or typed one goes at reset
+    evidence TEXT NOT NULL DEFAULT '',              -- which tag row was answered: the snapshot message id, or "conversation message <id>"
+    decision TEXT NOT NULL CHECK (decision IN {STOP_DECISIONS}),
+    actor TEXT NOT NULL,
+    decided_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS stop_reviews_lead ON stop_reviews (customer_id);
 """
 
 
@@ -375,11 +408,73 @@ class Ledger:
         return {cid: sorted(evs, key=lambda e: e["at"]) for cid, evs in out.items() if evs}
 
     def suppression(self) -> dict:
-        """The local suppression list: {customer_id: set of origins} from recorded opt-outs."""
+        """The local suppression list: {customer_id: set of origins} from recorded opt-outs, plus `confirmed`
+        for a lead whose "do not contact" tag the user confirmed by hand (piece T3). A tag that nobody
+        confirmed is never here."""
         out = {}
         for cid, origin in self.con.execute("SELECT customer_id, origin FROM lead_events WHERE kind = 'opt_out'"):
             out.setdefault(cid, set()).add(origin)
+        for (cid,) in self.con.execute("SELECT customer_id FROM stop_reviews WHERE decision = 'confirmed'"):
+            out.setdefault(cid, set()).add(CONFIRMED)
         return out
+
+    # ── piece T3: "do not contact" tags the user answers, and replies that wait for the user ──
+    def stop_reviews(self, customer_id=None) -> list:
+        sql, args = "SELECT * FROM stop_reviews", []
+        if customer_id is not None:
+            sql, args = sql + " WHERE customer_id = ?", [customer_id]
+        return [dict(r) for r in self.con.execute(sql + " ORDER BY id", args)]
+
+    def add_stop_review(self, customer_id, tag, origin, evidence, decision, actor=ACTOR_USER, at=None) -> int:
+        """The user's answer to one "do not contact" tag row. `confirmed` puts the lead on the local
+        suppression list (`suppression`); `not_a_stop` removes that tag row and ends the hold."""
+        if decision not in STOP_DECISIONS:
+            raise ValueError("not a decision")
+        cur = self.con.execute("INSERT INTO stop_reviews (customer_id, tag, origin, evidence, decision, actor, decided_at) "
+                               "VALUES (?,?,?,?,?,?,?)", (customer_id, tag, origin, str(evidence or ""), decision, actor,
+                                                          int(time.time()) if at is None else int(at)))
+        if decision == "not_a_stop":
+            self.con.execute("DELETE FROM lead_tags WHERE customer_id = ? AND tag = ? AND origin = ?", (customer_id, tag, origin))
+            left = self.con.execute("SELECT COUNT(*) FROM lead_tags WHERE customer_id = ? AND origin = ?", (customer_id, origin)).fetchone()[0]
+            if not left:
+                self.con.execute("INSERT INTO lead_tags (customer_id, tag, confidence, evidence_message_id, origin, note, created_at) "
+                                 "VALUES (?, 'no_signal', '', NULL, ?, 'the only tag was removed by you: not a stop request', ?)",
+                                 (customer_id, origin, int(time.time())))
+        self._wrote()
+        return cur.lastrowid
+
+    def held(self, customer_id=None, statuses=None) -> list:
+        sql, args = "SELECT * FROM held_replies WHERE 1=1", []
+        if customer_id is not None:
+            sql, args = sql + " AND customer_id = ?", args + [customer_id]
+        if statuses:
+            sql, args = sql + f" AND status IN ({','.join('?' * len(statuses))})", args + list(statuses)
+        return [dict(r) for r in self.con.execute(sql + " ORDER BY id", args)]
+
+    def held_reply(self, held_id):
+        row = self.con.execute("SELECT * FROM held_replies WHERE id = ?", (held_id,)).fetchone()
+        return dict(row) if row else None
+
+    def hold_reply(self, customer_id, text, why, at, origin="simulated", channel="text", action="reply", payload="") -> int:
+        """A reply the agent wrote that is not delivered: it waits for the user. Nothing is sent."""
+        cur = self.con.execute(
+            "INSERT INTO held_replies (customer_id, origin, channel, text, action, payload, why, at, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (customer_id, origin, channel, text, action, payload, why, int(at), int(time.time())))
+        self._wrote()
+        return cur.lastrowid
+
+    def decide_held(self, held_id, status, actor, note="", text=None) -> bool:
+        """Close a held reply: approved, rejected or withdrawn. False when it is not waiting any more."""
+        if status not in HELD_STATUSES[1:]:
+            raise ValueError("not a decision")
+        cur = self.con.execute(
+            "UPDATE held_replies SET status = ?, actor = ?, note = ?, decided_at = ?, "
+            "original_text = CASE WHEN ? IS NULL THEN original_text ELSE text END, text = COALESCE(?, text) "
+            "WHERE id = ? AND status = 'held'", (status, actor, note, int(time.time()), text, text, held_id))
+        if cur.rowcount != 1:
+            return False
+        self._wrote()
+        return True
 
     def bookings(self, statuses=None) -> list:
         sql, args = "SELECT * FROM bookings", []
@@ -798,7 +893,8 @@ class Ledger:
         the tag list, the model log and the lead tokens are not touched.
         """
         for table in ("lead_events", "guardrail_hits", "bookings", "lead_tags", "tag_proposals", "conversation_messages",
-                      "conversations", "lead_status", "lead_status_history"):       # a real status, cleared or not, stays
+                      "conversations", "lead_status", "lead_status_history",        # a real status, cleared or not, stays
+                      "held_replies", "stop_reviews"):       # piece T3: the user's answer about a tag from real history stays
             self.con.execute(f"DELETE FROM {table} WHERE origin IN ('simulated', 'typed')")
         self.con.execute("DELETE FROM lead_clock")
         self.con.execute("DELETE FROM message_actions WHERE actor <> ?", (ACTOR_USER,))

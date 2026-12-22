@@ -200,6 +200,21 @@ Schedule 标签现在是预约状态页。它的数据是 `state.json` → `sche
 
 页面上没有的：手动设置或改正状态（第 8 块之后）、状态的历史、标签的动作和规则（T3 才用到）、编辑 `tags.yaml`。
 
+## T3（2026 年 12 月 22 日）："Needs you" 里的确认项、被扣下的回复、没有消息的 lead
+
+在 `web/index.html` 里搜索 `piece T3`。
+
+| 部分 | 位置和做法 |
+|---|---|
+| 数据 | `state.json` → 顶层 `needs_you`（列表）和 `held_by_status`（各原因的数量）；每个 lead 的 `needs_you`（该 lead 的同样几项）和 `has_pet`。一项是 `{ kind, lead_id, reason, label, ... }`，`kind` 为 `stop`（等用户确认的"不要联系"标签）、`status`（生气、未结投诉或转交标签：lead 归用户处理）或 `reply`（agent 给不满客户写的回复，被扣下；带 `held_id` 和遮蔽后的 `text`） |
+| 确认行 | `liveAskRow(n)` 画一项；`liveNeeds` 把它们列在已转交的对话上面；`liveNeedsOpen` 把它们计入 "Needs you" 的数字 |
+| "不要联系" | 两个按钮："Confirm: do not contact"（`data-lcdo="confirm-stop:<lead id>"`）和 "Not a stop request"（`data-lcdo="not-a-stop:<lead id>"`）。它们通过 `liveChatPost` 以 `{}` 请求 `POST /api/leads/<id>/confirm-stop` 和 `/not-a-stop`。只写本地记录 |
+| 被扣下的回复 | "Approve"（`data-lcdo="approve-reply:<lead id>"`）、"Edit"（`data-lhedit`）和 "Reject"（`data-lhreject`）。Edit 和 Reject 用 `window.prompt` 询问文本或原因（能用的最简单做法，以后可以换成正式的输入框），并把 `{ text }` 发到 `/edit-reply` 或 `/reject-reply`。服务器拒绝时（文本没过护栏，或停止标签还没确认）通过 `LIVE.flash` 显示 |
+| 状态项 | 一个按钮 "Open the lead"（`data-lawho`），打开该 lead 的抽屉。状态被清除（T2 的按钮）或投诉结束后，lead 从列表里消失 |
+| 没有消息 | `liveTagsHtml(l)`：双方都没有消息的 lead 显示 "No messages yet · known: ..."（来源、是否有宠物记录），而不是 "No signal" |
+
+页面上没有的：编辑标签的动作或规则、编辑文本用的输入框、用户对停止标签的回答历史。
+
 ## 预览
 
 在 `growth-agent-runtime/` 下运行 `python -m runtime serve`，然后打开 `http://127.0.0.1:8775/`。改代码之前启动的 `serve` 仍在跑旧代码（页面是从磁盘读的，服务器不是）：要重启它。在 Claude Code 里：`../../.claude/launch.json` 的 `growth-agent-web` 运行的是同一条命令。

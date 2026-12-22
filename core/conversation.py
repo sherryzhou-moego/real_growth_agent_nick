@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from core import approval, bookings, catalog as shop_catalog, content as shop_content, guardrails, knowledge, ledger, memory
-from core import model, outgoing, planner, slots, tags as shop_tags, tools
+from core import handling, model, outgoing, planner, slots, tags as shop_tags, tools
 from core.shop import Shop
 
 CALL = "reply"
@@ -83,6 +83,15 @@ Writing `text`:
   do not round, do not state any other amount. Code checks every amount you write.
 - Never promise a discount, a package or anything free. Never offer an add-on marked staff or fee.
 - No phone number, no email address, no link except {booking_link}.
+
+The customer's status and tags come with each request: a label, sometimes fixed times (days, part of the
+day) or one short note, and for most tags one instruction ("Do: ..."). Follow the instruction where the
+conversation allows it; a tag with no instruction is a description only. Never quote a note back as the
+customer's words, and never tell the customer they were tagged. A tag never overrides a rule above: a
+"prefers phone" tag does not allow a call, and a price is still a listed price. The status rules are
+enforced by code: an angry customer or an open complaint is handed to the owner before you are asked,
+and what you write for an unhappy customer waits for the owner's approval, so write it for the owner to
+read first: calm, short, no promotion, no push to book.
 
 Code checks every answer. If a check fails you are told why and asked again; after a few failed tries the
 lead is handed to a person.
@@ -210,7 +219,10 @@ def slot_list(ctx: Ctx, cid, service_key) -> dict:
     now = slots.local_now(ctx.monitor["as_of_utc"], ctx.tz, ctx.led.clock(cid, None))
     view = slots.view(ctx.inp, ctx.catalog, ctx.content.rules, now, ctx.led.bookings(statuses=["booked"]), service_key=service_key)
     who = groomer_names(ctx.inp)
-    out = []
+    # Piece T3, tag rule prefer_slots: the open times that match a "limited times" tag come first, from all
+    # 14 days, and are marked. Code picks them, so "which times fit" is not left to the model.
+    prefer = care_of(ctx, cid)["prefer"]
+    first, rest = [], []
     for day in view["days"]:
         starts = sorted((s, st["staff_id"]) for st in day["staff"] for s in st["starts"])
         chosen = []
@@ -218,11 +230,16 @@ def slot_list(ctx: Ctx, cid, service_key) -> dict:
             pick = next((s for s in starts if want(s) and s not in chosen and s[1] not in {c[1] for c in chosen}), None)
             if pick:
                 chosen.append(pick)
-        for start, staff_id in sorted(chosen):
-            if len(out) < MAX_SLOTS:
-                out.append({"id": f"S{len(out) + 1}", "day": day["day"], "start_min": start, "staff_id": staff_id,
-                            "label": f"{day['label']} at {tools._clock(start)}", "groomer": who.get(staff_id, "")})
-    return {"service_key": service_key, "verified": bool(view["verified"]), "slots": out}
+        match = next((s for s in starts if handling.fits(day["day"], s[0], prefer)), None) if prefer else None
+        if match:
+            first.append((day, match, True))
+        rest += [(day, s, False) for s in sorted(chosen) if s != match]
+    out = []
+    for day, (start, staff_id), good in (first + rest)[:MAX_SLOTS]:
+        out.append({"id": f"S{len(out) + 1}", "day": day["day"], "start_min": start, "staff_id": staff_id,
+                    "label": f"{day['label']} at {tools._clock(start)}", "groomer": who.get(staff_id, ""), "fits": good})
+    return {"service_key": service_key, "verified": bool(view["verified"]), "slots": out,
+            "prefer": (prefer or {}).get("words", "")}
 
 
 def slots_text(shown, catalog, may_name=True) -> str:
@@ -233,7 +250,12 @@ def slots_text(shown, catalog, may_name=True) -> str:
     if not shown["slots"]:
         return f"open times for {shown['service_key']} ({name}): none in the next 14 days. Offer no time; hand off."
     lines = [f"open first-visit times for {shown['service_key']} ({name}); write one as its id in braces, for example {{S1}}:"]
-    lines += [f"{s['id']}: {s['label']}" + (f" with {{{s['groomer']}}}" if may_name and s["groomer"] else "") for s in shown["slots"]]
+    lines += [f"{s['id']}: {s['label']}" + (f" with {{{s['groomer']}}}" if may_name and s["groomer"] else "")
+              + (" (fits the customer's times)" if s.get("fits") else "") for s in shown["slots"]]
+    if shown.get("prefer"):
+        lines.append(f"the customer's times, from a tag: {shown['prefer']}. "
+                     + ("Offer only the times marked as fitting." if any(s.get("fits") for s in shown["slots"])
+                        else "No open time in the next 14 days fits: say so and offer the nearest."))
     if not shown["verified"]:
         lines.append("these times are unverified: say the shop will confirm the time.")
     return "\n".join(lines)
@@ -296,6 +318,12 @@ def _rows(con):
     return con
 
 
+def care_of(ctx: Ctx, cid) -> dict:
+    """Piece T3: the lead's status in force, the complaint flag and its tags with their rules, read from
+    the ledger now (core/handling.py). The rules need no approved list: they act on the rows that exist."""
+    return handling.care(ctx.led, getattr(ctx.content, "tag_list", None) or ctx.tag_list, cid)
+
+
 def tag_labels(ctx: Ctx, cid) -> list:
     """The lead's tags as labels, real and conversation ones. Never the evidence (plan 1.9)."""
     labels = {t["key"]: t["label"] for t in (ctx.tag_list["tags"] if ctx.tag_list else [])}
@@ -319,7 +347,9 @@ def user_text(ctx: Ctx, cid, shown=None, notes=()) -> str:
     parts = [
         "now: " + tools._day(local) + ", " + tools._clock(local.hour * 60 + local.minute) + " shop time",
         tools.card_text(card, messages_shown=bool(real)),
-        "tags: " + ("; ".join(tag_labels(ctx, cid)) or "none"),
+        # Piece T3 (plan section 2): the status, and per tag its label, specifics and action. A `detail` goes
+        # only while `use_message_text` is on. Never the message behind a tag.
+        "\n".join(handling.model_lines(care_of(ctx, cid), ctx.shop.use_message_text)),
         "settled in this conversation: " + ", ".join(settled),
     ]
     if real:
@@ -373,17 +403,150 @@ def end(ctx: Ctx, cid, outcome, origin):
     ctx.counts["ended:" + outcome] += 1
 
 
-def hand_off(ctx: Ctx, cid, reason, origin, text="", channel="text") -> str:
+def hand_off(ctx: Ctx, cid, reason, origin, text="", channel="text", line=True) -> str:
     """Plan 1.5 `hand_off`: the lead goes to the hand-off list and the conversation ends. The customer
-    gets one line: the model's when it passed the checks, else the shop's own (rules.yaml)."""
+    gets one line: the model's when it passed the checks, else the shop's own (rules.yaml).
+    line=False: the customer gets no line (the owner rejected a held reply and takes over)."""
     at = ctx.clock(cid)
-    line = text or ((ctx.content.rules.get("hand_off") or {}).get("customer_line") or "")
+    line = (text or ((ctx.content.rules.get("hand_off") or {}).get("customer_line") or "")) if line else ""
     if line:
         ctx.led.say(cid, "agent", "reply", line, at, origin=origin, channel=channel, action="hand_off")
     ctx.led.add_event(cid, "hand_off", origin, at, reason=memory.scrub(reason)[:MAX_REASON])
     ctx.led.say(cid, "system", "system", "handed off to a person", at, origin=origin, channel=channel, action="hand_off")
     end(ctx, cid, "handed_off", origin)
     return "ended"
+
+
+_STATUS_BRIEFS = {
+    "status_angry": "Status angry: the customer's last message is angry. The assistant did not reply; please take over.",
+    "open_complaint": "Open complaint: the customer raised a problem and wants the shop to deal with it. "
+                      "The assistant did not reply; please take over.",
+    "tag_hand_off": "A tag on this lead sends it straight to you. The assistant did not reply; please take over.",
+}
+
+
+def status_hand_off(ctx: Ctx, cid, one, origin, channel="text") -> str:
+    """Piece T3 (change B): angry, an open complaint, or a tag with the rule hand_off. Code hands the lead
+    off; the reply call is not made. The customer gets the shop's fixed line, never one the model wrote."""
+    reason = guardrails.hand_off_reason(one)
+    ctx.hit(cid, [guardrails.Block("status", reason)], origin)
+    ctx.counts["handed off by status"] += 1
+    return hand_off(ctx, cid, _STATUS_BRIEFS[reason], origin, channel=channel)
+
+
+def _state(ctx: Ctx, cid):
+    return planner.leads.overlay_state(ctx.lead(cid)["state"], ctx.led.events().get(cid, []))
+
+
+def store(ctx: Ctx, cid, origin, channel, text, action="", payload=None) -> str:
+    """The one place a reply is stored. The status rule is checked again here, just before the text would
+    be delivered (`guardrails.check_reply` with the lead's care): "delivered", "held" (it waits for the
+    user: an unhappy customer, or a "do not contact" tag nobody answered yet) or "ended" (the lead was
+    handed off or is opted out; nothing was delivered)."""
+    one = care_of(ctx, cid)
+    blocks, rule = guardrails.check_reply(ctx.lead(cid), 0, ctx.led.suppression().get(cid, ()), _state(ctx, cid), one)
+    if blocks:
+        ctx.hit(cid, blocks, origin, step=action or "reply")
+        end(ctx, cid, "opted_out", origin)
+        return "ended"
+    if rule == "hand_off":
+        status_hand_off(ctx, cid, one, origin, channel)
+        return "ended"
+    if rule == "hold":
+        why = guardrails.hold_reason(one)
+        ctx.led.hold_reply(cid, text, why, ctx.clock(cid), origin=origin, channel=channel, action=action or "reply",
+                           payload=json.dumps(payload or {}))
+        ctx.hit(cid, [guardrails.Block("status", why)], origin, step=action or "reply")
+        ctx.counts["held for you"] += 1
+        return "held"
+    ctx.led.say(cid, "agent", "reply", text, ctx.clock(cid), origin=origin, channel=channel, action=action)
+    return "delivered"
+
+
+class HeldRefused(Exception):
+    """A held reply that was not released. status = the HTTP status the server answers with."""
+    def __init__(self, why, message):
+        super().__init__(message)
+        self.why, self.message = why, message
+        self.status = {"not_found": 404}.get(why, 409)
+
+
+def release_held(ctx: Ctx, held_id, decision, actor=ledger.ACTOR_USER, text=None, note="") -> str:
+    """The user's answer to a reply that waits (piece T3): approve, edit or reject. Returns "open" or
+    "ended". Every rule runs again on the lead as it is now, and the text is checked again, the user's own
+    edit included: a guardrail is code. `simulate --auto-approve` calls it as the actor `simulate`.
+
+      approve, edit   the text is delivered and what the agent wanted to do is carried out (a booking,
+                      the booking link, "not interested")
+      reject          nothing is delivered; the lead is handed to the owner, with no line to the customer
+    """
+    h = ctx.led.held_reply(held_id)
+    if h is None:
+        raise HeldRefused("not_found", "This reply does not exist")
+    if h["status"] != "held":
+        raise HeldRefused("not_held", f"This reply is already {h['status']}; nothing was changed")
+    if decision not in ("approve", "edit", "reject"):
+        raise HeldRefused("unknown_action", "Unknown action")
+    cid, origin, channel = h["customer_id"], h["origin"], h["channel"]
+    try:
+        talk = ctx.led.talk(cid)
+        if not talk or talk["status"] == "ended":
+            ctx.led.decide_held(held_id, "withdrawn", actor, note="the conversation had ended")
+            return "ended"
+        one = care_of(ctx, cid)
+        blocks, rule = guardrails.check_reply(ctx.lead(cid), 0, ctx.led.suppression().get(cid, ()), _state(ctx, cid), one)
+        if blocks:
+            ctx.led.decide_held(held_id, "withdrawn", actor, note="the lead is opted out")
+            ctx.hit(cid, blocks, origin, step="held reply")
+            end(ctx, cid, "opted_out", origin)
+            return "ended"
+        if rule == "hand_off":
+            ctx.led.decide_held(held_id, "withdrawn", actor, note=guardrails.hand_off_reason(one))
+            return status_hand_off(ctx, cid, one, origin, channel)
+        if one["stop_pending"]:
+            raise HeldRefused("confirm_first", "Answer the \"do not contact\" tag first: confirm it, or say it is not a stop request")
+        note = " ".join(str(note or "").split())[:MAX_REASON]
+        if decision == "reject":
+            if not note:
+                raise HeldRefused("note_required", "Give a reason")
+            ctx.led.decide_held(held_id, "rejected", actor, note=memory.scrub(note))
+            return hand_off(ctx, cid, "The owner rejected the assistant's reply and takes over this conversation. Reason: "
+                            + memory.scrub(note), origin, channel=channel, line=False)
+        final, edited = h["text"], None
+        if decision == "edit":
+            edited = approval.to_placeholders(text, ctx.shop, approval.lead_names(ctx.shop, cid))
+            if not edited or edited == " ".join(h["text"].split()):
+                raise HeldRefused("text_required", "The text is empty or unchanged; approve it instead")
+            final = edited
+        final, wrong, blocks = check_text(ctx, final)
+        if wrong:
+            if blocks:
+                ctx.hit(cid, blocks, origin, step="held reply")
+            raise HeldRefused("guardrail", "Not delivered: " + "; ".join(wrong))
+        payload = json.loads(h["payload"] or "{}")
+        if h["action"] == "book_slot":
+            try:
+                book_slot(ctx, cid, payload["slot"], payload["service_key"], origin)
+            except bookings.Refused as err:
+                ctx.led.decide_held(held_id, "withdrawn", actor, note="the time was no longer open")
+                return hand_off(ctx, cid, f"A reply that confirmed a booking was approved, but the booking was refused "
+                                          f"({err.message}). Please take over this conversation.", origin, channel=channel)
+        ctx.led.decide_held(held_id, "approved", actor, note=note, text=edited)
+        ctx.led.say(cid, "agent", "reply", final, ctx.clock(cid), origin=origin, channel=channel,
+                    action="" if h["action"] == "reply" else h["action"])
+        ctx.counts["held replies released"] += 1
+        if h["action"] == "book_slot":
+            end(ctx, cid, "booked", origin)
+        elif h["action"] == "send_link":
+            end(ctx, cid, "link_sent", origin)
+        elif h["action"] == "mark_declined":
+            ctx.led.add_event(cid, "declined", origin, ctx.clock(cid), reason=memory.scrub(str(payload.get("reason") or ""))[:MAX_REASON])
+            end(ctx, cid, "declined", origin)
+        else:
+            return "open"
+        return "ended"
+    finally:
+        ctx.told()
 
 
 def record_opt_out(ctx: Ctx, cid, reason, origin, channel="text") -> str:
@@ -503,7 +666,10 @@ def agent_turn(ctx: Ctx, cid, origin, channel="text") -> str:
     talk = ctx.led.talk(cid) or {}
     if talk.get("service_key") and talk.get("family") != "nails":
         shown = slot_list(ctx, cid, talk["service_key"])      # a time offered earlier may be gone: always fresh
-    say = lambda text, action="": ctx.led.say(cid, "agent", "reply", text, ctx.clock(cid), origin=origin, channel=channel, action=action)
+    # Piece T3: every text goes through `store`, which checks the status rule again and either delivers it
+    # or holds it for the user. `holding`: this lead's replies wait, so nothing with an effect happens yet.
+    put = lambda text, action="", payload=None: store(ctx, cid, origin, channel, text, action, payload)
+    holding = guardrails.hold_reason(care_of(ctx, cid))
     for _ in range(MAX_CALLS):
         request = model.build(system, user_text(ctx, cid, shown, notes), schema(ctx.catalog), call=CALL)
         answer, outcome = _ask(ctx, cid, request)
@@ -525,10 +691,14 @@ def agent_turn(ctx: Ctx, cid, origin, channel="text") -> str:
         if blocks:
             ctx.hit(cid, blocks, origin, step=action)
         if action == "hand_off":
-            return hand_off(ctx, cid, reason or "the assistant handed this lead off", origin, text=text, channel=channel)
+            # While replies wait for the user, the customer gets the shop's own line, not one the model wrote.
+            return hand_off(ctx, cid, reason or "the assistant handed this lead off", origin, text="" if holding else text,
+                            channel=channel)
         if action == "mark_declined":
-            if text:
-                say(text, "mark_declined")
+            if text and holding:
+                return {"held": "held"}.get(put(text, "mark_declined", {"reason": reason}), "ended")
+            if text and put(text, "mark_declined") == "ended":
+                return "ended"
             ctx.led.add_event(cid, "declined", origin, ctx.clock(cid), reason=memory.scrub(reason)[:MAX_REASON])
             end(ctx, cid, "declined", origin)
             return "ended"
@@ -539,15 +709,18 @@ def agent_turn(ctx: Ctx, cid, origin, channel="text") -> str:
             if "{booking_link}" not in text:
                 notes = ["send_link needs {booking_link} in the text"]
                 continue
-            say(text, "send_link")
-            end(ctx, cid, "link_sent", origin)
-            return "ended"
+            done = put(text, "send_link")
+            if done == "delivered":
+                end(ctx, cid, "link_sent", origin)
+            return "held" if done == "held" else "ended"
         if action == "book_slot":
             slot = next((s for s in (shown or {}).get("slots", []) if s["id"] == answer.get("slot_id")), None)
             key = answer.get("service_key")
             if slot is None or key != (shown or {}).get("service_key"):
                 notes = ["book_slot needs a slot_id from the list you were shown and the service_key that list is for"]
                 continue
+            if holding:         # the booking is made when the user approves the confirmation, not before
+                return {"held": "held"}.get(put(text, "book_slot", {"slot": slot, "service_key": key}), "ended")
             try:
                 book_slot(ctx, cid, slot, key, origin)
             except bookings.Refused as err:
@@ -555,11 +728,10 @@ def agent_turn(ctx: Ctx, cid, origin, channel="text") -> str:
                 shown = slot_list(ctx, cid, key)
                 notes = [f"the booking was refused ({err.message}). The open times were looked up again; offer another"]
                 continue
-            say(text, "book_slot")
-            end(ctx, cid, "booked", origin)
+            if put(text, "book_slot") == "delivered":
+                end(ctx, cid, "booked", origin)
             return "ended"
-        say(text)
-        return "open"
+        return {"delivered": "open", "held": "held"}.get(put(text), "ended")
     return hand_off(ctx, cid, "The assistant's answers kept failing the checks. Please take over this conversation.", origin,
                     channel=channel)
 
@@ -582,6 +754,8 @@ def customer_says(ctx: Ctx, cid, text, origin="simulated", channel="text", at=No
     ctx.led.set_talk(cid, origin=origin)
     ctx.led.say(cid, "customer", "message", text, at, origin=origin, channel=channel)
     ctx.counts["customer messages"] += 1
+    for h in ctx.led.held(cid, statuses=["held"]):         # piece T3: a reply that still waited is out of date now
+        ctx.led.decide_held(h["id"], "withdrawn", "code", note="the customer wrote again before it was approved")
     try:
         if guardrails.is_stop_message(text):                          # plan 1.7: a STOP word, found by code
             return record_opt_out(ctx, cid, "replied with a STOP word", origin, channel)
@@ -596,6 +770,13 @@ def customer_says(ctx: Ctx, cid, text, origin="simulated", channel="text", at=No
             ctx.counts["guardrail:asks_for_a_person"] += 1
             return hand_off(ctx, cid, "The customer asked to talk to a person.", origin, channel=channel)
         live_tags(ctx, cid, origin)
+        # Piece T3 (change B): right after the live tagger and before the reply call. Angry, an open
+        # complaint or a tag with the rule hand_off: code hands the lead off and the reply call is not made.
+        one = care_of(ctx, cid)
+        if guardrails.mentions_complaint(text):      # the word scan in code: it holds with no tag list and when the tagger call failed
+            one = {**one, "open_complaint": True}
+        if guardrails.check_reply(lead, 0, suppressed, state, one)[1] == "hand_off":
+            return status_hand_off(ctx, cid, one, origin, channel)
         if action == "hand_off":                                      # plan 1.7: at 8 turns
             ctx.hit(cid, [guardrails.Block("conversation", "max_turns")], origin)
             return hand_off(ctx, cid, f"The conversation reached {guardrails.MAX_TURNS} customer messages without a booking.",

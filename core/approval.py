@@ -80,6 +80,26 @@ def to_placeholders(text, shop: Shop, names: dict) -> str:
     return text
 
 
+def price_blocks(shop: Shop, led: ledger.Ledger, content, customer_id, text, care=None) -> list:
+    """The price guardrail on a timed message, run again when it is approved and when it is about to be
+    delivered (piece T3; the user's decision, 2026-12-22): a catalog price only, and only for a lead who
+    asked about price with weight and service known. A text with no amount needs no look-up."""
+    from core import catalog as shop_catalog, handling
+    from core.guardrails import check_timed_quote, quoted_amounts
+    if not (quoted_amounts(text) or "$" in (text or "")):
+        return check_timed_quote(text)
+    care = care or handling.care(led, getattr(content, "tag_list", None), customer_id)
+    allowed = set()
+    if care.get("quote_price") and led.talk(customer_id):
+        con = sqlite3.connect(f"file:{shop.snapshot_path}?mode=ro", uri=True)
+        try:
+            weight = handling.weight_on_file(con, customer_id)
+        finally:
+            con.close()
+        allowed = handling.timed_prices(shop_catalog.read(shop), care, led.talk(customer_id), weight)
+    return check_timed_quote(text, allowed)
+
+
 def apply(led: ledger.Ledger, monitor: dict, content, tz, shop: Shop, message_id, action, text=None, note=None,
           names=None, at=None) -> dict:
     """Carry out one action on an open ledger. Raises Refused when nothing was changed.
@@ -121,7 +141,10 @@ def apply(led: ledger.Ledger, monitor: dict, content, tz, shop: Shop, message_id
         if d is None or not d["message"] or d["message"]["id"] != message_id:
             blocks = [Block("step", "not_the_waiting_message")]
         else:
-            blocks = d["blocks"]
+            blocks = list(d["blocks"]) + price_blocks(shop, led, content, msg["customer_id"], stored or msg["text"], d.get("care"))
+        if blocks and action == "edit" and not d["blocks"]:
+            # Only the user's own new wording fails the price check: the draft stays as it was and waits.
+            raise Refused("guardrail", "Not saved: " + "; ".join(label(b) for b in blocks))
         if blocks:
             run_id = led.start_run("approve")
             for b in blocks:

@@ -31,10 +31,12 @@ Contains:
 
 Does not contain:
 
-- A service name or a price. No lead record says which service is wanted, and price depends on facts not yet known `[plan 1.3 step 3, 1.5]`.
+- A service name or a price. No lead record says which service is wanted, and price depends on facts not yet known `[plan 1.3 step 3, 1.5]`. One exception, for any timed message: the request carries a price lookup, which code adds only when the lead asked about price and its weight and service are known. Then state that listed price as "from $X" and nothing else `[tag-change-plan 8; plan 1.7]`.
 - A discount, an offer or a package `[plan 1.5; HB]`. A first-visit discount also sets a price the shop cannot keep `[C #9, grade D]`.
 - Urgency that is not true, or more than one question `[HB "Protect the brand"]`; the one-question limit is *(judgment)*.
 - Anything about how the lead was tracked beyond "you started a booking" (see `agent-standards.md`, rule 3).
+
+**A lead with no messages on file.** Say only what the record shows: that they started a booking or sent a form, how far they got, the pet when one is on file, real open times. With no pet on file do not guess a pet, a breed or a size. Never imply the customer wrote to the shop, asked a question or wanted a certain service or time. If the booking system's automatic "finish your booking" text already went out, do not repeat that push: write as a person following up `[tag-change-plan 6]`.
 
 **A call as first contact.** The timed message is what you say when the call is answered: the shop's name, why you are calling, then straight to helping: ask the two facts needed to quote (see `conversation-handling.md`) and offer a time. Keep the opening to two sentences *(judgment)*. If the call is not answered, the text step follows `[plan 1.3]`; that text says the shop tried to call and then follows the list above.
 
@@ -57,7 +59,8 @@ Stop, and write no further timed message, when the lead:
 
 - has booked, opted out or been handed off, or the steps have run out `[plan 1.3]`;
 - has said they are not interested, even without the word STOP *(judgment; see `conversation-handling.md`)*;
-- is skipped by a guardrail: already a customer, shares a phone with a client who has an appointment, no consent for the channel `[plan 1.7]`.
+- is skipped by a guardrail: already a customer, shares a phone with a client who has an appointment, no consent for the channel `[plan 1.7]`;
+- is held by its status or a tag: an angry customer, an open complaint and an unanswered "do not contact" tag go to the owner, and an unhappy customer gets no nudge. Code enforces this; such a lead does not reach you `[plan 1.7; tag-change-plan 4, 8]`.
 
 If the card shows something that makes the due message wrong (the last real message from the shop already settled it, or the customer asked for a call back at a set time), do not write around it: return "ask owner" with the reason `[plan 1.3 step 2]`.
 

@@ -30,7 +30,8 @@ import sqlite3
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from core import apikey, approval, knowledge, ledger, memory, model, outgoing, planner, tools
+from core import apikey, approval, guardrails, handling, knowledge, ledger, memory, model, outgoing, planner, tools
+from core import catalog as shop_catalog
 from core import content as shop_content
 from core.shop import Shop
 
@@ -70,7 +71,11 @@ The lead is a token. You are never given the owner's name, the pet's name, a pho
 
 You cannot see past messages. For a lead who wrote to the shop you know only that they wrote, not what they said: do not pretend to know, and do not restart with a full introduction either.
 
-A timed message names no service and no price: no lead record says which service is wanted. No discount, no offer.
+What you do get from the lead's messages is its status and its tags: a label, sometimes fixed times (days, part of the day) or one short note, and for most tags one instruction ("Do: ..."). Follow the instruction where the step allows it. A tag with no instruction is a description only. Never quote a note back as the customer's words. The status rules are enforced by code: an angry customer, an open complaint and a "do not contact" tag never reach you, and an unhappy customer gets no nudge.
+
+A lead with no messages on file: the request says so and names what the record holds. Say only that. With no pet on file do not guess one. Never imply the customer wrote to the shop.
+
+A timed message names no service and no price: no lead record says which service is wanted. The one exception is a "price lookup" block in the request: it is there only when the lead asked about price and its weight and service are known. Then you may state that service's listed price as "from $X", exactly as given, and name that service. Without that block write no amount at all: ask the dog's weight instead when a tag says the customer asked about price. Code checks every amount. No discount, no offer.
 
 The owner's saved feedback on earlier drafts comes with each request. Follow it: an edit shows the wording the owner prefers, a rejection or a comment says what to avoid. It applies to later drafts of the same kind, not only to the draft it was given on.
 
@@ -95,6 +100,18 @@ class Refused(Exception):
         self.status = _STATUS.get(why, 409)
 
 
+def conversation_prices(found) -> str:
+    """The price lookup block of a request, or '' when no price may be stated (handling.price_lookup)."""
+    if not found:
+        return ""
+    family, weight, got = found
+    lines = [f"price lookup (the lead asked about price; family {family}, {weight} lbs). You may state one of these, as \"from $X\":"]
+    lines += [f"- {s['name']}: from ${s['price']:g}" for s in got["services"]]
+    if got["near_edge"]:
+        lines.append("the weight is near a band edge: give both prices and say the shop confirms at drop-off")
+    return "\n".join(lines)
+
+
 def system_blocks(shop: Shop, content) -> list:
     """Knowledge first, then the shop's content (plan section 2). Both are the same for every draft."""
     return [knowledge.load(CALL), TASK + tools.get_shop_rules(shop, content)]
@@ -110,17 +127,25 @@ def writable(msg) -> str:
 
 
 def user_text(card: dict, step, msg, now_local: datetime, due_local: datetime, open_slots: dict, memory_text: str,
-              history=(), comment=None) -> str:
+              history=(), comment=None, care_lines=(), first_lines=(), prices="") -> str:
+    """care_lines: the status and the tags (handling.model_lines; piece T3, plan section 2). first_lines: change E,
+    for a lead with no messages on file. prices: the price lookup, only when a price may be stated."""
     late = (now_local.date() - due_local.date()).days
     parts = [
         "the owner's feedback on earlier drafts (oldest first):\n" + memory_text,
         "now: " + tools._day(now_local) + ", " + tools._clock(now_local.hour * 60 + now_local.minute) + " shop time",
         tools.card_text(card),
-        f"step due: {step.id} ({step.label}), channel {msg['channel']}\n"
-        + (f"due since: {tools._day(due_local)} ({late} days late)" if late > 0 else "due: now"),
     ]
+    if care_lines:
+        parts.append("\n".join(care_lines))
+    if first_lines:
+        parts.append("\n".join(first_lines))
+    parts.append(f"step due: {step.id} ({step.label}), channel {msg['channel']}\n"
+                 + (f"due since: {tools._day(due_local)} ({late} days late)" if late > 0 else "due: now"))
     if history:
         parts.append("earlier timed messages for this lead: " + "; ".join(history))
+    if prices:
+        parts.append(prices)
     parts.append(tools.slots_text(open_slots))
     if comment is not None:
         parts.append("This is a rewrite. The draft the owner saw:\n\"" + msg["text"] + "\"\n"
@@ -128,9 +153,10 @@ def user_text(card: dict, step, msg, now_local: datetime, due_local: datetime, o
     return "\n\n".join(parts)
 
 
-def validate(output, channel, open_slots: dict) -> tuple:
+def validate(output, channel, open_slots: dict, prices=()) -> tuple:
     """(text ready to store, []) or ("", [what is wrong]). The text keeps its placeholders, except the
-    open times, which are filled in here: only a time from the list can appear."""
+    open times, which are filled in here: only a time from the list can appear.
+    prices: the amounts this message may state (handling.timed_prices); empty = no amount at all."""
     wrong = []
     text = " ".join(str(output.get("text") or "").split())
     chosen = output.get("slots") or []
@@ -150,8 +176,8 @@ def validate(output, channel, open_slots: dict) -> tuple:
         return "", sorted(set(wrong))
     for i, c in enumerate(chosen):
         text = text.replace("{time_%d}" % (i + 1), labels[c])
-    if "$" in text:
-        wrong.append("a price")
+    # The price guardrail on a timed message (piece T3): a catalog price only, and only when one may be stated.
+    wrong += [guardrails.label(b) for b in guardrails.check_timed_quote(text, prices)]
     if memory._EMAIL.search(text) or memory._PHONE.search(text):
         wrong.append("a phone number or an email address")
     # What every text and email must carry (knowledge: consent-and-opt-out). Code adds it when the
@@ -188,8 +214,15 @@ def prepare(shop: Shop, led: ledger.Ledger, monitor: dict, content, tz, message_
     now = d["now"]
     token = led.token(cid) if assign_token else "L-0000"
     card = tools.get_lead_card(shop, con, lead, token, now, tz, names=who)
+    # Piece T3: the lead's status and tags (labels, specifics, actions), approved by the user on 2026-12-22
+    # (docs/tag-change-plan.md section 10). A tag's `detail` goes only while `use_message_text` is on.
+    one = d.get("care") or handling.care(led, content.tag_list, cid)
     open_slots = tools.get_open_slots(shop, con, monitor["as_of_utc"], led.bookings(statuses=["booked"]),
-                                      led.clock(cid, None), tz)
+                                      led.clock(cid, None), tz, prefer=one["prefer"])
+    found = None
+    if one["quote_price"] and led.talk(cid):        # a price may be stated only for a lead who asked about price
+        found = handling.price_lookup(shop_catalog.read(shop), one, led.talk(cid), handling.weight_on_file(con, cid))
+    prices = conversation_prices(found)
     history = [f"{m['step']} ({m['status']})" for m in led.messages(cid) if m["id"] != message_id and not m["rewrite_of"]
                and m["step"] != msg["step"]]
     comment = None
@@ -197,10 +230,13 @@ def prepare(shop: Shop, led: ledger.Ledger, monitor: dict, content, tz, message_
         acts = [a for a in led.actions(message_id) if a["action"] == "comment"]
         comment = memory.scrub(acts[-1]["note"] if acts else "", approval._scrub_pairs(who))
     text = user_text(card, step, msg, datetime.fromtimestamp(now, tz), datetime.fromtimestamp(msg["due_at"] or now, tz),
-                     open_slots, tools.get_memory(shop), history, comment)
+                     open_slots, tools.get_memory(shop), history, comment,
+                     care_lines=handling.model_lines(one, shop.use_message_text),
+                     first_lines=handling.first_message_lines(lead, now) if step.first_contact else (), prices=prices)
     in_task = [x["customer_id"] for x in monitor["leads"] if x.get("in_task", x.get("worked"))] + [cid]
     return {"message_id": message_id, "customer_id": cid, "kind": kind, "channel": msg["channel"], "who": who,
             "open_slots": open_slots, "names": tools.owner_names(con, in_task),
+            "prices": {float(s["price"]) for s in found[2]["services"]} if found else set(),
             "request": model.build(system_blocks(shop, content), text, SCHEMA)}
 
 
@@ -227,7 +263,7 @@ def finish(shop: Shop, led: ledger.Ledger, job: dict, result: dict) -> dict:
         led.set_note(mid, ASK_OWNER + (note or "the agent did not say why"))
         log("ask_owner", note)
         return {"outcome": "ask_owner", "message_id": mid, "reason": note}
-    text, wrong = validate(output, job["channel"], job["open_slots"])
+    text, wrong = validate(output, job["channel"], job["open_slots"], job.get("prices") or ())
     if wrong:
         log("invalid", "; ".join(wrong))
         return {"outcome": "invalid", "message_id": mid, "reason": "The model's draft was not usable: " + "; ".join(wrong)}

@@ -24,7 +24,7 @@ Where to look: `INDEX.md` lists every document with when to read it; read it fir
 - **A lead** is every non-deleted record created from online booking, an intake form, a call or a text since 2026-07-17, whatever its type now.
 - **Booked** = the lead has at least one real appointment, a cancelled one included; a record merged into another is followed.
 - **Seven lead states**: not contacted, contacted with no reply, replied but not booked, booked, declined, opted out, handed off. "Declined" ends the playbook but is not a suppression.
-- **Every timed message waits for the user's approval.** Replies inside a conversation go out on their own.
+- **Every timed message waits for the user's approval.** Replies inside a conversation go out on their own, except for an unhappy customer: those are held for the user. An angry customer or an open complaint gets no reply: the lead goes to the user.
 - All of these are defined at the top of `core/leads.py`. Change them there and nowhere else.
 
 ## How to run
@@ -60,7 +60,8 @@ core/         code
   leads.py      lead definitions, states, funnel, the channel table and the history table (reads the snapshot only)
   content.py    loads the shop's playbook, rules and templates
   catalog.py    loads the shop's services.yaml: a service's length, who may perform it, its price (`get_service_prices`)
-  guardrails.py every guardrail
+  guardrails.py every guardrail, the status rules included
+  handling.py   a lead's status, complaint flag and tags with their rules, read from the ledger for the guardrails and the model calls; the user's answer to a "do not contact" tag
   ledger.py     state.sqlite: timed messages, the user's actions on them, events, suppression list, bookings, the conversation log, lead tags and each customer's status
   planner.py    `plan`: which lead is due which step
   slots.py      `slots`: open slots computed from the snapshot, and the backtest
@@ -95,6 +96,7 @@ data/<shop>/  real data, local only: snapshot.sqlite, state.sqlite, leads.json, 
 - **Page**: read `web/live-agent-notes.md` before touching `web/index.html`; search it by name and read by line range, never whole. The page may show the owner's first name, pet name, breed and message text; never a last name, phone or email. Keep `mask()` on every text that goes to the page.
 - **Model calls**: only `core/model.py` calls the API, and only through `send`, which runs the outgoing check. A new model call builds its request from `core/tools.py` (tokens and placeholders), loads its entries through `core/knowledge.py`, and logs with `Ledger.log_call`. Never read, print or log the API key; never make a live call in a test. Before a request carries real message text, ask `outgoing.real_messages_allowed(shop, call)` and scrub the text first; `use_message_text` in `shop.yaml` is the user's switch, do not change it.
 - **Conversations**: every incoming message, simulated or typed, goes through `conversation.customer_says`; nothing else writes a reply. A reply is stored only after `guardrails.check_quote` and the placeholder checks pass. `Ledger.reset_simulated` (`simulate --reset`) must never remove what the user did: their actions on drafts, real tags, the tag list, the feedback file, the model log.
+- **Status and tag rules**: what a status, the complaint flag or a tag's `rule` makes the agent do is enforced in `core/guardrails.py`, never by a prompt. A tag alone never suppresses a lead: only the user's confirmation in "Needs you" does. Every reply is stored through `conversation.store`, which checks the rule again.
 - **Message codes** in the snapshot are inferred, not confirmed by engineering (`MESSAGE_CODES` in `core/leads.py`).
 
 ## Docs

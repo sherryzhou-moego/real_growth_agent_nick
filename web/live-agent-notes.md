@@ -200,6 +200,21 @@ Search `index.html` for `piece T2` (2 marked places) and `liveStatusHtml`. Detai
 
 Not in the page: setting or correcting a status by hand (after piece 8), the status history, the tags' actions and rules (piece T3 uses them), editing `tags.yaml`.
 
+## Piece T3 (December 22, 2026): "Needs you" asks, held replies, leads with no messages
+
+Search `piece T3` in `web/index.html`.
+
+| Part | Where and how |
+|---|---|
+| The data | `state.json` → top-level `needs_you` (a list) and `held_by_status` (counts per reason); per lead `needs_you` (the same items for that lead) and `has_pet`. An item is `{ kind, lead_id, reason, label, ... }` with `kind` one of `stop` (a "do not contact" tag waiting for the user), `status` (angry, an open complaint, or a hand-off tag: the lead is the user's) and `reply` (a reply the agent wrote for an unhappy customer, held; it carries `held_id` and the masked `text`) |
+| Ask rows | `liveAskRow(n)` draws one item; `liveNeeds` lists them above the conversations that were handed off; `liveNeedsOpen` counts them in the "Needs you" number |
+| "Do not contact" | Two buttons: "Confirm: do not contact" (`data-lcdo="confirm-stop:<lead id>"`) and "Not a stop request" (`data-lcdo="not-a-stop:<lead id>"`). They post `POST /api/leads/<id>/confirm-stop` and `/not-a-stop` with `{}` through `liveChatPost`. Local rows only |
+| Held reply | "Approve" (`data-lcdo="approve-reply:<lead id>"`), "Edit" (`data-lhedit`) and "Reject" (`data-lhreject`). Edit and Reject ask for the text or the reason with `window.prompt` (the simplest thing that works; a proper field can replace it) and post `{ text }` to `/edit-reply` or `/reject-reply`. A refusal by the server (the text fails a guardrail, or a stop tag is still unanswered) is shown through `LIVE.flash` |
+| Status item | One button, "Open the lead" (`data-lawho`), which opens the lead's drawer. The lead leaves the list when the status is cleared (the T2 button) or the complaint ends |
+| No messages | `liveTagsHtml(l)`: a lead with no message from either side reads "No messages yet · known: ..." (source, whether a pet is on file) instead of "No signal" |
+
+Not in the page: editing a tag's action or rule, a field for the edit text, the history of the user's answers to stop tags.
+
 ## Preview
 
 `python -m runtime serve` from `growth-agent-runtime/`, then `http://127.0.0.1:8775/`. A `serve` started before a code change still runs the old code (the page is read from disk, the server is not): restart it. From Claude Code: the `growth-agent-web` entry in `../../.claude/launch.json` runs the same command.

@@ -3064,13 +3064,15 @@
     render(); liveActSync();
     let a = null, failed = null;
     try {
-      const r = await fetch(`/api/leads/${encodeURIComponent(who)}/${what}`, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(what === 'say' ? { text } : {}) });
+      // piece T3: edit-reply and reject-reply carry a text too (the new wording, or the reason).
+      const r = await fetch(`/api/leads/${encodeURIComponent(who)}/${what}`, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(what === 'say' || what === 'edit-reply' || what === 'reject-reply' ? { text } : {}) });
       a = await r.json();
     } catch (err) { failed = 'The server did not answer.'; }
     ui.busy = null;
     if (a && a.ok) { if (LIVE_CHAT_RESULT[a.result]) ui.note = { who, text: LIVE_CHAT_RESULT[a.result], ok: true }; }
     else {
       ui.note = { who, text: failed || [a && a.error, ...((a && a.detail) || [])].filter(Boolean).join(' · ') || 'Not done.' };
+      if (/-reply$|-stop$/.test(what)) LIVE.flash = { who, text: ui.note.text };      // piece T3: shown on that lead's "Needs you" row
       if (what === 'say' && !ui.value) ui.value = text;      // the message was not taken: it goes back into the box
     }
     await liveFetch();
@@ -3107,6 +3109,9 @@
   function liveTagsHtml(l) {
     if (!l.tags) return `${liveStatusHtml(l)}<div><dt>Lead tags</dt><dd class="lt-none">Not tagged yet</dd></div>`;
     const real = l.tags.filter(t => t.key !== 'no_signal');
+    // piece T3 (change E): a lead nobody wrote to and who wrote nothing has no messages to tag. Say so, and say what the
+    // record does hold, instead of "No signal" as if nothing were known.
+    if (!real.length && !l.inbound_messages && !l.staff_texts) return `${liveStatusHtml(l)}<div><dt>Lead tags</dt><dd class="lt-none">No messages yet · known: ${esc(l.source_label)}${l.abandon_label ? `, left the booking at ${esc(l.abandon_label)}` : ''}, ${l.has_pet ? 'a pet on file' : 'no pet on file'}${l.got_recovery_text ? ', the automatic booking text went out' : ''}</dd></div>`;
     if (!real.length) return `${liveStatusHtml(l)}<div><dt>Lead tags</dt><dd class="lt-none">No signal${l.tags[0] && l.tags[0].note ? ` · ${esc(l.tags[0].note)}` : ''} · ${esc(l.tags[0] ? l.tags[0].origin : 'real')}</dd></div>`;
     // piece T2: a tag carries its specifics on the chip ("Limited times: Sat, morning"); one that needs them and has none says so.
     return `${liveStatusHtml(l)}<div><dt>Lead tags</dt><dd class="lt-tags">${real.map(t => `
@@ -3370,15 +3375,36 @@
   }
   // Dashboard "Needs you": the drafts waiting for the user, each with its four actions; under them, the drafts waiting for a rewrite.
   const liveWaits = q => !q.awaiting_rewrite && !(q.blocked || []).length;
-  const liveNeedsOpen = () => (LIVE.state ? LIVE.state.queue.filter(liveWaits).length : 0);
+  const liveNeedsOpen = () => (LIVE.state ? LIVE.state.queue.filter(liveWaits).length + (LIVE.state.needs_you || []).length : 0);
+  // 03-live-agent (piece T3): what only the user can decide beside the drafts (state.json: needs_you). Three kinds:
+  //   stop    a "do not contact" tag. A tag alone never suppresses a lead: Confirm puts it on the local suppression list,
+  //           "Not a stop request" removes the tag. Until then nothing is drafted for that lead.
+  //   status  angry, an open complaint, or a tag that hands off: the lead goes straight to the user; nothing to press here.
+  //   reply   a reply the agent wrote for an unhappy customer: it waits, like a draft. Approve, edit or reject.
+  // The buttons post to /api/leads/<id>/<action> through liveChatPost. The server has masked every text; esc() as everywhere.
+  function liveAskRow(n) {
+    const busy = LIVE.chat.busy && LIVE.chat.busy.who === n.lead_id, off = busy ? ' disabled' : '';
+    const btn = (what, label, cls) => `<button class="btn ${cls || 'btn-secondary'} btn-sm" data-lcdo="${what}:${esc(n.lead_id)}" type="button"${off}>${label}</button>`;
+    const btns = n.kind === 'stop' ? `${btn('confirm-stop', 'Confirm: do not contact')}${btn('not-a-stop', 'Not a stop request')}`
+      : n.kind === 'reply' ? `${btn('approve-reply', 'Approve', 'btn-primary')}<button class="btn btn-secondary btn-sm" data-lhedit="${esc(n.lead_id)}" type="button"${off}>Edit</button><button class="btn btn-secondary btn-sm" data-lhreject="${esc(n.lead_id)}" type="button"${off}>Reject</button>`
+      : `<button class="btn btn-secondary btn-sm" data-lawho="${esc(n.lead_id)}" type="button">Open the lead</button>`;
+    return [`a${n.kind}${n.lead_id}`, `
+          <button class="ny-who" data-lawho="${esc(n.lead_id)}" type="button" title="Open this lead">
+            <span class="ny-id"><span class="ny-name"><b>${esc(n.first_name)}</b>${n.pet ? ` · ${esc(n.pet)}` : ''}</span><small>${esc(n.title)}${n.origin ? ` · ${esc(n.origin)}` : ''}</small></span>
+          </button>
+          ${n.evidence ? `<div class="sms-bubble"><span class="sms-ts">The message behind it · ${esc(n.evidence.from)} · ${esc(n.evidence.at_local)}</span><span>${esc(n.evidence.text)}</span></div>` : ''}
+          ${n.kind === 'reply' ? `<div class="sms-bubble ai"><span class="sms-ts">Growth Agent · reply · held for you · ${esc(n.origin)} · not delivered</span><span>${esc(n.text)}</span></div>` : ''}
+          <div class="la"><span class="la-hint">${esc(n.detail)}</span><span class="la-btns">${btns}</span></div>${liveFlashHtml(n.lead_id)}`, 'ny-row la-row'];
+  }
   function liveNeeds() {
     const st = LIVE.state;
     if (!st) return null;
+    const asks = st.needs_you || [];      // piece T3
     const wait = st.queue.filter(liveWaits), rew = st.queue.filter(q => !liveWaits(q));      // rew: waiting for a rewrite, or blocked by a guardrail
     const ap = (st.simulated.approval || {}).approved || 0;
     // What the server refused, when the draft's own row is gone (a guardrail withdrew it).
-    const flash = LIVE.flash && !st.queue.some(q => q.lead_id === LIVE.flash.who) ? [['flash', `<span class="la-err" role="alert">${esc(LIVE.flash.text)}</span>`, 'la la-more']] : [];
-    if (!st.queue.length && !flash.length) return [['ok', `${icon('check', 2.4)}No drafts are waiting for you${ap ? ` · ${ap} approved, not delivered` : ''}`, 'ny-ok']];
+    const flash = LIVE.flash && !st.queue.some(q => q.lead_id === LIVE.flash.who) && !asks.some(n => n.lead_id === LIVE.flash.who) ? [['flash', `<span class="la-err" role="alert">${esc(LIVE.flash.text)}</span>`, 'la la-more']] : [];
+    if (!st.queue.length && !flash.length && !asks.length) return [['ok', `${icon('check', 2.4)}No drafts are waiting for you${ap ? ` · ${ap} approved, not delivered` : ''}`, 'ny-ok']];
     const keep = LIVE.act ? wait.findIndex(q => q.id === LIVE.act.id) : -1;
     const shown = state.liveNeedsAll ? wait : wait.slice(0, Math.max(4, keep + 1));
     const who = q => `
@@ -3389,10 +3415,12 @@
           <div class="sms-bubble ai"><span class="sms-ts">Growth Agent · ${esc(q.channel)} · ${q.awaiting_rewrite ? 'Draft · rewrite requested' : 'Draft'} · ${esc(q.origin)} · not sent</span><span>${esc(q.text)}</span></div>
           ${liveActHtml(q)}${liveFlashHtml(q.lead_id)}`, `ny-row la-row${liveWaits(q) ? '' : ' quiet'}`];
     const nRew = rew.filter(q => q.awaiting_rewrite).length, nBlocked = rew.length - nRew;
-    const parts = [['head', `<h2>Needs you · ${wait.length}</h2><span class="ny-rule">${wait.length ? `Draft${wait.length === 1 ? '' : 's'} waiting for your approval` : 'Nothing to approve'}${nRew ? ` · ${nRew} waiting for a rewrite` : ''}${nBlocked ? ` · ${nBlocked} blocked by a guardrail` : ''}${ap ? ` · ${ap} approved, not delivered` : ''} · nothing is sent</span>`, 'ny-head'], ...flash];
+    const nAsk = k => asks.filter(n => n.kind === k).length;
+    const askWords = [[nAsk('stop'), '“do not contact” to confirm'], [nAsk('status'), 'straight to you by status'], [nAsk('reply'), `repl${nAsk('reply') === 1 ? 'y' : 'ies'} held for you`]].filter(x => x[0]).map(x => ` · ${x[0]} ${x[1]}`).join('');
+    const parts = [['head', `<h2>Needs you · ${wait.length + asks.length}</h2><span class="ny-rule">${wait.length ? `${wait.length} draft${wait.length === 1 ? '' : 's'} waiting for your approval` : 'No draft to approve'}${askWords}${nRew ? ` · ${nRew} waiting for a rewrite` : ''}${nBlocked ? ` · ${nBlocked} blocked by a guardrail` : ''}${ap ? ` · ${ap} approved, not delivered` : ''} · nothing is sent</span>`, 'ny-head'], ...flash];
     const wbar = liveWriteBar();      // piece 5: the model writes the drafts
     if (wbar) parts.push(['wbar', wbar, 'la la-more']);
-    parts.push(['rows', [...shown, ...(state.liveNeedsAll || !wait.length ? rew : [])].map(row), 'ny-rows la-rows']);
+    parts.push(['rows', [...asks.map(liveAskRow), ...[...shown, ...(state.liveNeedsAll || !wait.length ? rew : [])].map(row)], 'ny-rows la-rows']);
     if (wait.length > shown.length || state.liveNeedsAll || (rew.length && wait.length)) {
       const rest = wait.length - shown.length;
       parts.push(['more', `<button class="btn btn-secondary btn-sm" data-toggle="liveNeedsAll" type="button">${state.liveNeedsAll ? 'Show fewer' : `Show all${rest > 0 ? ` · ${rest} more draft${rest === 1 ? '' : 's'}` : ''}${rew.length ? ` · ${rew.length} not for you to approve` : ''}`}</button>`, 'la-more']);
@@ -9486,6 +9514,9 @@
     if ((t = hit('[data-lctab]'))) { if (state.drawer) { state.drawer.tab = t.dataset.lctab; LIVE.chat.seen = ''; render(); liveActSync(t.dataset.lctab === 'chat'); } return; }
     if ((t = hit('[data-lcsend]'))) { liveChatPost(t.dataset.lcsend, 'say', LIVE.chat.value.trim()); return; }
     if ((t = hit('[data-lcdo]'))) { const [what, who] = t.dataset.lcdo.split(':'); liveChatPost(who, what); return; }
+    // piece T3: a reply held for the user. Edit and Reject ask for the text in a plain prompt; the server checks it again.
+    if ((t = hit('[data-lhedit]'))) { const n = ((LIVE.state && LIVE.state.needs_you) || []).find(x => x.kind === 'reply' && x.lead_id === t.dataset.lhedit); const v = n && window.prompt('Edit the reply. OK delivers your wording to the simulated customer; nothing is sent.', n.text); if (v) liveChatPost(n.lead_id, 'edit-reply', v); return; }
+    if ((t = hit('[data-lhreject]'))) { const v = window.prompt('Why do you reject it? The lead is then handed to you and the customer gets no message.'); if (v) liveChatPost(t.dataset.lhreject, 'reject-reply', v); return; }
     if ((t = hit('[data-lawho]'))) {
       goTo('autopilot'); state.apFlow = 'lead';
       state.drawer = { key: LIVE_KEY, who: t.dataset.lawho, toggled: {} };

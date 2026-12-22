@@ -20,6 +20,10 @@ A check returns a list of `Block`; an empty list means allowed. Each block names
   hours         a timed message never goes out outside the allowed hours (shop time)
   conversation  a reply is allowed at any hour unless the lead opted out; at 8 turns the lead is
                 handed off (`check_reply`; first used by piece 7a)
+  status        piece T3: angry, an open complaint or a tag with the rule hand_off goes straight to the
+                user (no reply, no timed message); unhappy gets no nudge and its replies wait for the
+                user; a "do not contact" tag holds the lead until the user confirms; a tag with the rule
+                no_nudge blocks nudge steps (`status_blocks`, `hand_off_reason`, `hold_reason`)
 
   double_booking  a local booking must fit a computed open slot and takes it (`check_booking`,
                 piece 4). The open slots are computed in core/slots.py from appointments that are
@@ -79,6 +83,75 @@ _COMPLAINT = re.compile(
 def mentions_complaint(text) -> bool:
     """True when a customer's message holds a complaint word (refund, complaint, bad review and the like)."""
     return bool(text) and bool(_COMPLAINT.search(text))
+
+
+# ── piece T3 (docs/tag-change-plan.md, changes B and G): what a status, the complaint flag and a tag's rule do ──
+# `care` is the plain dict core/handling.py builds for one lead from the ledger: its status in force, the
+# complaint flag, and which tag rules apply. None = nothing is known, so nothing is blocked. These rules
+# are code: the model is told the status, but no rule depends on the model following an instruction.
+STEP_KINDS = ("first_contact", "nudge", "check_in")     # a playbook step's `kind` (playbooks/new-lead.yaml)
+HAND_OFF_REASONS = ("status_angry", "open_complaint", "tag_hand_off")
+HOLD_REASONS = ("stop_unconfirmed", "status_unhappy")
+
+
+def hand_off_reason(care):
+    """Why this lead goes straight to the user, or None. Angry, an open complaint, or a tag whose rule is
+    `hand_off`: the agent does not reply and no timed message is drafted."""
+    if not care:
+        return None
+    if care.get("status") == "angry":
+        return "status_angry"
+    if care.get("open_complaint"):
+        return "open_complaint"
+    return "tag_hand_off" if care.get("hand_off_tags") else None
+
+
+def hold_reason(care):
+    """Why this lead's replies wait for the user, or None. A "do not contact" tag the user has not answered
+    yet, or an unhappy customer."""
+    if not care:
+        return None
+    if care.get("stop_pending"):
+        return "stop_unconfirmed"
+    return "status_unhappy" if care.get("status") == "unhappy" else None
+
+
+def status_blocks(care, step_kind=None) -> list:
+    """The status guardrail on one timed message. step_kind: the playbook step's kind.
+      angry, open complaint, tag rule hand_off     no timed message at all
+      tag rule confirm_stop, not answered yet      no timed message until the user confirms or releases
+      unhappy                                      no nudge and no check-in (a first contact is not a nudge)
+      tag rule no_nudge                            no step of kind nudge"""
+    if not care:
+        return []
+    out = []
+    reason = hand_off_reason(care)
+    if reason:
+        out.append(Block("status", reason))
+    if care.get("stop_pending"):
+        out.append(Block("status", "stop_unconfirmed"))
+    if step_kind in ("nudge", "check_in") and care.get("status") == "unhappy":
+        out.append(Block("status", "unhappy_no_nudge"))
+    if step_kind == "nudge" and care.get("no_nudge"):
+        out.append(Block("status", "tag_no_nudge"))
+    return out
+
+
+def check_timed_quote(text, allowed=()) -> list:
+    """The price half of "catalog only" on a timed message (the user's decision, 2026-12-22): a timed
+    message may state a price only from the catalog, and only when the lead asked about price and its
+    weight and service are known. allowed: the catalog prices of that service (core/handling.py), empty
+    when the conditions do not hold; then any amount is blocked. A discount is blocked always."""
+    text = text or ""
+    blocks = []
+    if not allowed:
+        if quoted_amounts(text) or "$" in text:
+            blocks.append(Block("catalog", "price_in_timed_message"))
+    elif any(a not in allowed for a in quoted_amounts(text)):
+        blocks.append(Block("catalog", "price_not_in_catalog"))
+    if _DISCOUNT.search(text):
+        blocks.append(Block("catalog", "invented_discount"))
+    return blocks
 
 
 def skip_reasons(lead) -> list:
@@ -162,13 +235,14 @@ def step_blocks(message, history, step_ids, state=None) -> list:
     return out
 
 
-def check_message(lead, message, history, step_ids, hours, tz, suppressed=(), state=None) -> list:
+def check_message(lead, message, history, step_ids, hours, tz, suppressed=(), state=None, care=None, step_kind=None) -> list:
     """Every check for one timed message. Run before it is queued and again while it waits.
 
     lead      the lead's entry from the lead list (None if it is not in the list)
     message   {"step", "channel", "send_at": epoch seconds}
     history   the lead's other timed messages in the ledger
     state     the lead's state with the ledger applied (simulated outcomes included)
+    care      piece T3: the lead's status, complaint flag and tag rules (core/handling.py); step_kind: the step's kind
     """
     blocks = check_lead(lead, suppressed)
     if lead is None:
@@ -177,18 +251,27 @@ def check_message(lead, message, history, step_ids, hours, tz, suppressed=(), st
     blocks += step_blocks(message, history, step_ids, state or lead.get("state"))
     if not in_hours(datetime.fromtimestamp(message["send_at"], tz), hours):
         blocks.append(Block("hours", "outside_send_hours"))
+    blocks += status_blocks(care, step_kind)
     return blocks
 
 
-def check_reply(lead, turns, suppressed=(), state=None):
-    """A reply inside a conversation. Returns (blocks, action): action is "hand_off" at MAX_TURNS.
+def check_reply(lead, turns, suppressed=(), state=None, care=None):
+    """A reply inside a conversation. Returns (blocks, action). action:
+      "hand_off"   the lead goes to a person now: the status rule (`hand_off_reason(care)`), or MAX_TURNS
+      "hold"       the reply is written but waits for the user (`hold_reason(care)`), piece T3
+      None         the reply may be delivered
 
-    Any hour is allowed; a reply is not a playbook step. First used by piece 7a.
+    Any hour is allowed; a reply is not a playbook step. First used by piece 7a. With `care` it runs
+    twice per customer message: right after the live tagger, and again just before a reply is stored.
     """
     blocks = [Block("opt_out", r) for r in opt_out_reasons(lead, suppressed)]
     if state == "opted_out" and not blocks:
         blocks.append(Block("opt_out", "opted_out"))
-    return blocks, ("hand_off" if not blocks and turns >= MAX_TURNS else None)
+    if blocks:
+        return blocks, None
+    if hand_off_reason(care) or turns >= MAX_TURNS:
+        return blocks, "hand_off"
+    return blocks, ("hold" if hold_reason(care) else None)
 
 
 _AMOUNT = re.compile(r"\$\s?(\d+(?:,\d{3})*(?:\.\d{1,2})?)|(?<![\w.])(\d+(?:\.\d{1,2})?)\s?(?:dollars?|bucks|usd)\b", re.I)
@@ -266,6 +349,15 @@ REASON_LABELS = {
     "real_opt_out": "Opted out (real)",
     "simulated_opt_out": "Opted out in the simulation",
     "typed_opt_out": "Opted out (typed by you as the customer)",
+    "confirmed_opt_out": "Opted out: you confirmed the \"do not contact\" tag in Needs you",
+    "status_angry": "The customer is angry: this lead goes straight to you, the agent writes nothing",
+    "open_complaint": "Open complaint: this lead goes straight to you, the agent writes nothing",
+    "tag_hand_off": "A tag sends this lead straight to you, the agent writes nothing",
+    "stop_unconfirmed": "Tagged \"asked not to contact\": held until you confirm or release it in Needs you",
+    "unhappy_no_nudge": "The customer is unhappy: no nudge is drafted",
+    "tag_no_nudge": "A tag says no nudges for this lead",
+    "status_unhappy": "The customer is unhappy: the reply waits for your approval",
+    "price_in_timed_message": "A timed message states a price, and this lead has not asked about price with weight and service known",
     "opted_out": "Opted out",
     "not_a_playbook_step": "Not a step of the playbook",
     "step_already_used": "This step already has a message",

@@ -16,6 +16,12 @@
 #                 last_customer_message   the lead's last message
 #   wait        minutes, hours or days after that moment
 #   first_contact: true   a text the shop really sent counts as this step done
+#   kind        first_contact, nudge or check_in (added by build piece T3; code reads it):
+#                 nudge      not written for an unhappy customer, nor for a lead whose tag has the rule no_nudge
+#                 check_in   not written for an unhappy customer; a no_nudge tag lets it through
+#               A step with no kind is a first contact when `first_contact` is true, else a nudge.
+#               DEFAULT: the three later steps are all nudges (docs/tag-change-plan.md, section 4). Change
+#               day_30_email to check_in if a "not booking now" lead should still get that one message.
 workflow: new-lead
 
 steps:
@@ -26,6 +32,7 @@ steps:
     after: lead_created
     wait: {minutes: 5}          # "within 5 minutes" is recorded as a rule; a snapshot cannot measure it
     first_contact: true
+    kind: first_contact
 
   - id: text_after_call
     label: Text after an unanswered call
@@ -34,6 +41,7 @@ steps:
     after: first_call_unanswered
     wait: {minutes: 0}
     first_contact: true
+    kind: first_contact
 
   - id: day_7_text
     label: Day 7 text
@@ -41,6 +49,7 @@ steps:
     for_states: [contacted_no_reply]
     after: first_contact
     wait: {days: 7}
+    kind: nudge
 
   - id: day_30_email
     label: Day 30 email
@@ -48,6 +57,7 @@ steps:
     for_states: [contacted_no_reply]
     after: first_contact
     wait: {days: 30}
+    kind: nudge
 
   - id: quiet_nudge
     label: Nudge after a quiet reply
@@ -55,6 +65,7 @@ steps:
     for_states: [replied_not_booked]
     after: last_customer_message
     wait: {days: 2}
+    kind: nudge
 
 # The playbook stops for a lead in any of these states, or when its steps run out.
 # Code always stops on these four (core/guardrails.py); the list is here for the reader.

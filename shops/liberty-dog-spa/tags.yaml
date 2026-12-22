@@ -8,8 +8,14 @@
 # the description are yours. A complaint is a separate yes or no beside the status, not a status.
 # Per tag: `needs` = what the tagger must add: none, times (days and part of the day) or note (one short
 # phrase). `action` = one sentence telling the agent what to do for a lead with this tag; a tag with no
-# action is a description only. `rule` = optional, one of hand_off, confirm_stop, no_nudge, prefer_slots:
-# code enforces it. Actions and rules are not used yet: they start with build piece T3.
+# action is a description only: shown in the page, given to the agent as no instruction. `rule` = optional,
+# one of the names below; code enforces it whatever the agent writes. Both are in use (build piece T3).
+#   hand_off      the lead goes straight to you: no reply, no timed message
+#   confirm_stop  the lead becomes a "Needs you" item; nothing is drafted until you confirm or release it.
+#                 The tag alone never puts a lead on the suppression list
+#   no_nudge      no playbook step of kind nudge
+#   prefer_slots  open times that match the tag's days and part of the day are offered first
+#   quote_price   a timed message may state the catalog price, once weight and service are known
 approved: true
 proposed_on: '2026-12-22'
 threads_read: 200
@@ -96,6 +102,7 @@ tags:
   needs: none
   action: Say the price in the follow-up, as "from $X", when the weight and the service are known. Otherwise ask the weight
     in the same message and give no number.
+  rule: quote_price
 - key: asks_for_one_groomer
   label: Asks for one groomer
   description: Applies when the customer requests a particular groomer or plans visits around that groomer's schedule.

@@ -297,7 +297,7 @@ class File(tt.Shop):
         self.assertEqual(([s["key"] for s in data["statuses"]], len(data["tags"])), (list(tags.STATUSES), 18))
         self.assertFalse([t["key"] for t in data["tags"] if t["key"].startswith("status_")])
         self.assertTrue(all(t.get("needs") in tags.NEEDS and t.get("rule", "prefer_slots") in tags.RULES for t in data["tags"]))
-        self.assertEqual((sum(bool(t.get("action")) for t in data["tags"]), sum(bool(t.get("rule")) for t in data["tags"])), (15, 4))
+        self.assertEqual((sum(bool(t.get("action")) for t in data["tags"]), sum(bool(t.get("rule")) for t in data["tags"])), (15, 5))      # piece T3 added quote_price on "asks about price"
 
 
 class Live(tc.Shop):

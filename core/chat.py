@@ -20,7 +20,8 @@ from core.shop import Shop
 MAX_TEXT = 500              # characters of one typed message
 _LOCK = threading.Lock()
 _BUSY = set()               # leads a request is working on now
-_STATUS = {"not_found": 404, "busy": 409, "ended": 409, "no_key": 409, "no_simulator": 409, "paused": 409, "model": 502}
+_STATUS = {"not_found": 404, "busy": 409, "ended": 409, "no_key": 409, "no_simulator": 409, "paused": 409, "model": 502,
+           "not_held": 409, "confirm_first": 409, "guardrail": 409}
 NO_SIMULATOR = ("This lead has no simulated customer: about 20 of the task's leads have one. "
                 "You can still type as this customer yourself.")
 
@@ -122,6 +123,47 @@ def _run(shop: Shop, cid, client, step) -> dict:
             result = step(ctx)
         except conversation.Stop as err:
             stopped = str(err)
+        out = _view(ctx.led, cid, result)
+    if stopped:
+        raise Refused("model", stopped)
+    return out
+
+
+def stop(shop: Shop, cid, confirm: bool) -> dict:
+    """Piece T3: the user's answer to a "do not contact" tag in "Needs you". Confirmed: the lead joins the
+    local suppression list as the user's action. Not a stop request: the tag is removed and the hold ends.
+    A local row only; no model, nobody contacted, nothing written to MoeGo."""
+    from core import approval, handling, tags as shop_tags
+    with approval._LOCK:
+        with ledger.session(shop) as led:
+            try:
+                return handling.decide_stop(led, shop_tags.load_list(shop), cid, confirm)
+            except handling.Refused as err:
+                raise Refused(err.why, err.message)
+
+
+def held(shop: Shop, cid, decision, text=None, client=None) -> dict:
+    """Piece T3: the user approves, edits or rejects the reply that waits for this lead (an unhappy
+    customer). Every guardrail runs again (conversation.release_held). When the reply is delivered and a
+    simulated customer plays this lead, that customer answers it, as after a hand-back."""
+    stopped = None
+    with _lead(shop, cid, client) as ctx:
+        waiting = ctx.led.held(cid, statuses=["held"])
+        if not waiting:
+            raise Refused("not_found", "No reply of this lead is waiting for you")
+        try:
+            if decision == "reject":
+                result = conversation.release_held(ctx, waiting[-1]["id"], "reject", note=text or "")
+            else:
+                result = conversation.release_held(ctx, waiting[-1]["id"], decision, text=text)
+        except conversation.HeldRefused as err:
+            raise Refused(err.why, err.message)
+        talk = ctx.led.talk(cid) or {}
+        if result == "open" and talk.get("persona") and not talk.get("paused") and (client is not None or apikey.status(shop)["set"]):
+            try:
+                result = simulator.answer(ctx, cid)
+            except conversation.Stop as err:
+                stopped = str(err)
         out = _view(ctx.led, cid, result)
     if stopped:
         raise Refused("model", stopped)

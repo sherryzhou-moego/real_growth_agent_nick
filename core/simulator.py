@@ -25,7 +25,7 @@ from datetime import datetime
 
 import yaml
 
-from core import apikey, catalog as shop_catalog, conversation, guardrails, ledger, memory, model, outgoing, planner, tools, writer
+from core import apikey, approval, catalog as shop_catalog, conversation, guardrails, ledger, memory, model, outgoing, planner, tools, writer
 from core.shop import Shop
 
 CALL = "simulator"
@@ -267,6 +267,15 @@ def _write(ctx, message_id):
 def _deliver(ctx, cid, msg, p) -> str:
     """An approved timed message reaches the simulated customer: a row in the conversation log, and the
     lead's clock moves to that moment. Returns "no_answer" for a call nobody picked up, else "delivered"."""
+    # Piece T3: the guardrails once more, when the message is about to be stored as delivered: the status
+    # and tag rules on the lead as it is now, and the price check on the text. A blocked message stays where it is.
+    d = planner.evaluate(ctx.monitor, ctx.led, ctx.content, ctx.tz)["leads"].get(cid) or {}
+    blocks = list(d.get("blocks") or ()) + approval.price_blocks(ctx.shop, ctx.led, ctx.content, cid, msg["text"], d.get("care"))
+    if blocks:
+        ctx.hit(cid, blocks, "simulated", step=msg["step"])
+        ctx.led.set_status(msg["id"], "rejected", reason=planner.GUARDRAIL_REJECT + ",".join(b.reason for b in blocks))
+        ctx.counts["not delivered: a guardrail blocks it"] += 1
+        return ""
     at = max(ctx.clock(cid), msg["send_at"])
     at = int(guardrails.next_allowed(datetime.fromtimestamp(at, ctx.tz), ctx.content.hours).timestamp())
     missed = msg["channel"] == "call" and not p["picks_up_call"]
@@ -291,8 +300,9 @@ def _talk(ctx, cid, p, channel) -> str:
             ctx.led.set_talk(cid, silences=talk["silences"] + 1)
             return "quiet"
         at = ctx.clock(cid) + p["reply_minutes"] * 60
-        if conversation.customer_says(ctx, cid, text, origin="simulated", channel=channel, at=at) == "ended":
-            return "ended"
+        result = conversation.customer_says(ctx, cid, text, origin="simulated", channel=channel, at=at)
+        if result in ("ended", "held"):          # held (piece T3): the agent's reply waits for the user; the customer has nothing to answer yet
+            return result
         ctx.led.set_clock(cid, ctx.clock(cid) + 60)           # the agent's reply took a minute
 
 
@@ -307,6 +317,19 @@ def play(ctx, cid, auto_approve=False) -> str:
             return talk["outcome"]
         if talk.get("paused"):
             return "paused"                                    # plan 1.8: the user types as this customer (piece 7b)
+        held = ctx.led.held(cid, statuses=["held"])
+        if held:                                               # piece T3: a reply waits for the user; the simulator waits too
+            if not auto_approve:
+                return "waiting_for_approval"
+            try:                                               # approved for the simulation, as the actor `simulate`, never as the user
+                result = conversation.release_held(ctx, held[0]["id"], "approve", actor=ledger.ACTOR_SIMULATE, note=APPROVE_NOTE)
+            except conversation.HeldRefused:
+                return "waiting_for_you"                       # a "do not contact" tag only the user can answer, or a text that fails a check
+            ctx.counts["auto-approved held reply"] += 1
+            if result == "open":
+                ctx.led.set_clock(cid, ctx.clock(cid) + 60)
+                _talk(ctx, cid, p, held[0]["channel"])
+            continue
         d = planner.evaluate(ctx.monitor, ctx.led, ctx.content, ctx.tz)["leads"].get(cid)
         if d is None:
             break
@@ -335,6 +358,12 @@ def play(ctx, cid, auto_approve=False) -> str:
             continue
         if d["status"] == "blocked":
             ctx.hit(cid, d["blocks"], "simulated", step=d["step"])
+            reasons = {b.reason for b in d["blocks"] if b.guardrail == "status"}
+            if "stop_unconfirmed" in reasons:                  # piece T3: only the user can answer a "do not contact" tag
+                return "waiting_for_you"
+            if reasons & set(guardrails.HAND_OFF_REASONS):     # the lead goes to the user; the simulation has nothing to play
+                conversation.end(ctx, cid, "needs_you", "simulated")
+                return "needs_you"
         break                                                  # blocked, rejected, ended or finished: no step left
     talk = ctx.led.talk(cid)
     if talk["status"] != "ended":
@@ -440,7 +469,7 @@ def run(shop: Shop, auto_approve=False, limit=None, attitude=None, dry_run=False
                 except conversation.Stop as err:
                     stopped = str(err)
                     break
-                print(f"  lead {n} of {len(todo)}: {led.talk(cid)['outcome'] or ('paused, you type as this customer' if led.talk(cid)['paused'] else 'waiting for your approval')}", flush=True)
+                print(f"  lead {n} of {len(todo)}: {led.talk(cid)['outcome'] or ('paused, you type as this customer' if led.talk(cid)['paused'] else 'waiting for you (an approval, or a tag to confirm)')}", flush=True)
             if stopped:
                 print(f"Stopped: {stopped}")
             print(f"\nThis run: {sum(results.values())} leads played. {_line(results)}")

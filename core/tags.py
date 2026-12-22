@@ -52,7 +52,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from core import apikey, approval, guardrails, ledger, memory, model, outgoing, textclean, tools
+from core import apikey, approval, guardrails, handling, ledger, memory, model, outgoing, textclean, tools
 from core.shop import Shop
 
 CALL_LIST, CALL_TAG = "tag_list", "tagger"
@@ -74,7 +74,9 @@ _KEY = re.compile(r"[a-z][a-z0-9_]{1,39}$")
 # Piece T2. What a tag on the list may ask for, and the fixed names a tag's `rule` may be (change G: the
 # user picks one, and cannot invent one; code enforces them from piece T3).
 NEEDS = ("none", "times", "note")
-RULES = ("hand_off", "confirm_stop", "no_nudge", "prefer_slots")
+# What code does for each rule is in core/guardrails.py and core/handling.py (piece T3). quote_price was
+# added by T3: it marks the tag that lets a timed message state a catalog price ("asks about price").
+RULES = ("hand_off", "confirm_stop", "no_nudge", "prefer_slots", "quote_price")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 PARTS = ("morning", "afternoon", "evening", "any")
 MAX_DETAIL = 80             # characters of a tag's `detail`
@@ -303,8 +305,14 @@ def save_list(shop: Shop, tags, approved, proposed_on="", threads_read=None, sta
             "# the description are yours. A complaint is a separate yes or no beside the status, not a status.\n"
             "# Per tag: `needs` = what the tagger must add: none, times (days and part of the day) or note (one short\n"
             "# phrase). `action` = one sentence telling the agent what to do for a lead with this tag; a tag with no\n"
-            "# action is a description only. `rule` = optional, one of hand_off, confirm_stop, no_nudge, prefer_slots:\n"
-            "# code enforces it. Actions and rules are not used yet: they start with build piece T3.\n")
+            "# action is a description only: shown in the page, given to the agent as no instruction. `rule` = optional,\n"
+            "# one of the names below; code enforces it whatever the agent writes. Both are in use (build piece T3).\n"
+            "#   hand_off      the lead goes straight to you: no reply, no timed message\n"
+            "#   confirm_stop  the lead becomes a \"Needs you\" item; nothing is drafted until you confirm or release it.\n"
+            "#                 The tag alone never puts a lead on the suppression list\n"
+            "#   no_nudge      no playbook step of kind nudge\n"
+            "#   prefer_slots  open times that match the tag's days and part of the day are offered first\n"
+            "#   quote_price   a timed message may state the catalog price, once weight and service are known\n")
     if statuses is None:
         current = load_list(shop)
         statuses = current["statuses"] if current else clean_statuses(None)
@@ -850,7 +858,10 @@ def summary(led: ledger.Ledger, tag_list) -> dict:
             "proposals": sorted(proposals.values(), key=lambda p: -p["leads"]),
             "specifics": specifics, "statuses": moods, "open_complaints": complaints, "statuses_cleared": cleared,
             "tags_without_action": sum(not t.get("action") for t in tag_list),
-            "tags_with_rule": sum(bool(t.get("rule")) for t in tag_list)}
+            "tags_with_rule": sum(bool(t.get("rule")) for t in tag_list),
+            # Piece T3: "do not contact" tags from real history, waiting for the user's answer and answered.
+            "stops_waiting": sum(bool(c["stop_pending"]) for c in handling.cares(led, {"tags": tag_list}).values()),
+            "stops_answered": len({(r["customer_id"]) for r in led.stop_reviews()})}
 
 
 def status(shop: Shop) -> int:
@@ -873,8 +884,14 @@ def status(shop: Shop) -> int:
               + (f"   needs {t['needs']}: {sp['with'] if sp else 0} with specifics, {sp['missing'] if sp else 0} without" if t["needs"] != "none" else "")
               + (f"   rule {t['rule']}" if t["rule"] else "") + ("" if t["action"] else "   no action (description only)"))
     if current is not None:
-        print(f"  tags with no action: {s['tags_without_action']} of {len(current['tags'])}   tags with a code rule: {s['tags_with_rule']}"
-              f"   (actions and rules are used from build piece T3)")
+        print(f"  tags with no action: {s['tags_without_action']} of {len(current['tags'])} (shown, not used)"
+              f"   tags with a code rule: {s['tags_with_rule']}")
+        by_rule = {}
+        for t in current["tags"]:
+            if t["rule"]:
+                by_rule[t["rule"]] = by_rule.get(t["rule"], 0) + s["per_tag"].get(t["key"], 0)
+        print("  leads per rule (real tags): " + (", ".join(f"{k} {v}" for k, v in sorted(by_rule.items())) or "none")
+              + f"   \"do not contact\" tags waiting for your answer: {s.get('stops_waiting', 0)}, answered: {s.get('stops_answered', 0)}")
     known = sum(s["statuses"].values())
     total = None
     try:

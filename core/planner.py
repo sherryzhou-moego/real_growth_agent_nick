@@ -25,7 +25,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from core import guardrails, ledger, leads
+from core import guardrails, handling, ledger, leads
 from core.content import Content, load
 from core.shop import Shop
 
@@ -70,6 +70,7 @@ def evaluate(monitor: dict, led: ledger.Ledger, content: Content, tz) -> dict:
     history = {}
     for m in led.messages():
         history.setdefault(m["customer_id"], []).append(m)
+    cared = handling.cares(led, content.tag_list)      # piece T3: status, complaint flag and tag rules per lead
     waiting = {cid for cid, ms in history.items() if any(m["status"] in PENDING for m in ms)}
     ids = [x["customer_id"] for x in monitor["leads"] if x.get("in_task", x.get("worked"))]
     ids += sorted(waiting - set(ids))
@@ -83,9 +84,11 @@ def evaluate(monitor: dict, led: ledger.Ledger, content: Content, tz) -> dict:
         now = led.clock(cid, as_of)
         d = {"customer_id": cid, "state": state, "real_state": real, "state_origin": origin, "now": now,
              "step": None, "channel": None, "due_at": None, "send_at": None, "blocks": [], "message": None,
-             "consent_tier": lead.get("consent_tier") if lead else None}
+             "consent_tier": lead.get("consent_tier") if lead else None, "care": cared.get(cid)}
+        kind = lambda step_id: getattr(content.step(step_id), "kind", None)
         check = lambda msg, others: guardrails.check_message(
-            lead, msg, others, content.step_ids, content.hours, tz, suppression.get(cid, ()), state)
+            lead, msg, others, content.step_ids, content.hours, tz, suppression.get(cid, ()), state,
+            care=cared.get(cid), step_kind=kind(msg["step"]))
         pending = [m for m in mine if m["status"] in PENDING]
         if pending:
             msg = pending[-1]
@@ -102,6 +105,8 @@ def evaluate(monitor: dict, led: ledger.Ledger, content: Content, tz) -> dict:
             step, due_at = next_step(seen, state, mine, content) if state in leads.OPEN_STATES else (None, None)
             if step is None:
                 blocks = guardrails.check_lead(lead, suppression.get(cid, ()))
+                if state in leads.OPEN_STATES:          # no step left, but the lead still goes to the user (piece T3)
+                    blocks = blocks + guardrails.status_blocks(cared.get(cid))
                 d.update(status="blocked" if blocks else "ended" if state in guardrails.ENDED_STATES else "finished", blocks=blocks)
             else:
                 local = guardrails.next_allowed(datetime.fromtimestamp(max(due_at, now), tz), content.hours)
@@ -146,7 +151,19 @@ def summarize(plan: dict) -> dict:
         "blocked_by_guardrail": dict(Counter(g for d in blocked for g in {b.guardrail for b in d["blocks"]})),
         "blocked_by_reason": dict(Counter(b.reason for d in blocked for b in d["blocks"])),
         "by_state": dict(Counter(d["state"] for d in ds)),
+        # Piece T3: leads each status rule holds, and how many of them had a draft waiting that it withdraws.
+        "held_by_status": handling.summary(plan),
+        "status_withdraws": sum(1 for d in blocked if d["message"] and d["message"]["status"] in PENDING
+                                and any(b.guardrail == "status" for b in d["blocks"])),
     }
+
+
+def first_cases(monitor: dict, plan: dict) -> dict:
+    """Change E: the task's leads with no usable message, by what the record holds (counts only)."""
+    by_id = {x["customer_id"]: x for x in monitor["leads"]}
+    cases = [handling.first_message_case(by_id[cid]) for cid, d in plan["leads"].items()
+             if cid in by_id and d["state"] in leads.OPEN_STATES]
+    return dict(Counter(handling.FIRST_CASES[c] for c in cases if c))
 
 
 def _line(counts):
@@ -180,6 +197,11 @@ def run(shop: Shop, dry_run=False, quiet=False):
     print(f"Blocked by a guardrail: {s['blocked_leads']} leads, {s['blocked_due_now']} of them due now")
     print(f"  by guardrail: {_line(s['blocked_by_guardrail'])}")
     print(f"  by reason:    {_line(s['blocked_by_reason'])}")
+    print(f"Held for you by status or a tag rule: {_line(s['held_by_status'])}")
+    print(f"  waiting or approved messages these rules withdraw: {s['status_withdraws']}"
+          + (" (dry run: nothing was withdrawn)" if dry_run else ""))
+    cases = first_cases(monitor, after)
+    print(f"Open leads in the task with no message on file: {sum(cases.values())}  ({_line(cases)})")
     rest = {x: n for x, n in s["by_status"].items() if x in ("ended", "finished", "rejected")}
     print(f"No step: {sum(rest.values())}  ({_line(rest)})")
     print(f"\nLedger: {ledger.ledger_path(shop)}  messages by status: {_line(counts)}")
