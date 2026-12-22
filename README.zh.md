@@ -11,7 +11,7 @@
 | 文件夹 | 放什么 |
 |---|---|
 | `docs/` | 关于项目的文档：方案（`plan.md`）、方案评审、服务调研、数据盘点，以及各搭建会话的交接记录（`handover/`）。每份都有中文版 `.zh.md` |
-| `knowledge/` | 不属于某一家店的知识。规则和候选清单见 `knowledge/README.md`。目前还没有条目 |
+| `knowledge/` | 不属于某一家店的知识。规则和候选清单见 `knowledge/README.md`。现有五个条目 |
 | `shops/<shop>/` | 一家店的内容：id、规则、服务和价格 |
 | `runtime/`、`core/`、`tests/` | 命令行、代码、测试 |
 | `web/` | 本地页面。永不发布 |
@@ -19,7 +19,7 @@
 
 它从外面用到的只有 `../tools/rsq.sh`，即只读的 Redshift 脚本，而且只有 `snapshot` 需要它。
 
-## 现在有什么（方案中的第 1 块）
+## 现在有什么（方案中的第 1、2a、2b 块）
 
 | 部分 | 作用 |
 |---|---|
@@ -28,10 +28,11 @@
 | `snapshot` | 手动运行的拉取命令。把这家店的 29 张表写进 `data/liberty-dog-spa/snapshot.sqlite`，并记下每张表的拉取时间 |
 | `check` | 把快照的行数和数据清单里的数字对比，并解释差异 |
 | `leads --monitor` | 只读快照（不联网）。打印线索漏斗和每个未预约线索的状态，并把同样的内容以结构化数据写到 `data/liberty-dog-spa/leads.json`，供页面读取 |
-| 页面 | `web/index.html`：本地页面，复制自 Nick 的 demo `01-main`（第 2a、2b 块）。只在本地，永不发布。改了什么见 `web/live-agent-notes.md` |
-| 测试 | 19 个测试：只允许 SELECT、公司范围、线索定义 |
+| `serve` | 页面的本地服务器，只在 127.0.0.1 上。它先从快照重新生成 `leads.json` 和 `data/liberty-dog-spa/state.json`，然后提供 `web/` 和页面的数据。只读：不发送任何东西，也不写别的文件 |
+| 页面 | `web/index.html`：本地页面，复制自 Nick 的 demo `01-main`。只在本地，永不发布。它显示 agent 跟进的真实线索、它们的状态和数量，以及数据的日期。改了什么见 `web/live-agent-notes.md` |
+| 测试 | 32 个测试：只允许 SELECT、公司范围、线索定义、页面的数据（`state.json`）和本地服务器 |
 
-这一块不调用任何模型。没有任何东西会自动从 Redshift 拉数据：想看更新的数据，就再手动运行一次 `snapshot`。
+这几块都不调用任何模型。没有任何东西会自动从 Redshift 拉数据：想看更新的数据，就再手动运行一次 `snapshot`。
 
 ## 怎么运行
 
@@ -42,6 +43,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # 只需第
 .venv/bin/python -m runtime snapshot
 .venv/bin/python -m runtime check
 .venv/bin/python -m runtime leads --monitor
+.venv/bin/python -m runtime serve
 .venv/bin/python -m unittest discover -s tests
 ```
 
@@ -49,6 +51,22 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # 只需第
 - `snapshot --only customers,pets` 只刷新指定的表。`snapshot --list` 列出表名。
 - 如果报 SSO 或 token 错误，先运行 `aws sso login --profile moego` 再重试。
 - `leads --monitor --all` 列出所有未预约的线索，而不只是 agent 会跟进的那些。线索只显示 id。
+
+## 页面
+
+用 `.venv/bin/python -m runtime serve` 启动，然后打开 `http://127.0.0.1:8775/`。按 Ctrl+C 停止。`--port 8780` 换端口；`--no-rebuild` 直接用已有的 `state.json`。
+
+| 页面显示 | 来自 |
+|---|---|
+| 数据的日期和时间，每个页面 logo 旁边都有 | 快照里最早的一次拉取时间，按店铺时间 |
+| Dashboard：2026-07-17 以来的全部线索、多少已预约、agent 跟进多少 | 真实数据 |
+| Autopilot 的 New lead follow-up：agent 跟进的线索，按状态分 | 真实数据 |
+| 线索抽屉：宠物、线索何时从哪来、状态、能否发短信、到目前为止的消息 | 真实数据 |
+
+- 页面显示主人的名字（不含姓）、宠物的名字和品种，以及消息正文。它从不显示姓、电话或邮箱；消息里的电话号码和邮箱地址会被替换成 `[phone]` 和 `[email]`。
+- 页面每 3 秒向服务器问一次有没有变化，所以新的 `state.json` 不用刷新就会出现。想看到更新的店铺数据，要先手动再跑一次 `snapshot`，再重启 `serve`。
+- 每条记录都标着 `real`。目前什么都没发，也还没有草稿：那从第 3a 块开始。
+- 仍是 demo 自己的内容：Memory、Ask 聊天、任务的步骤和 Settings，以及 Dashboard 上的 “Passed on to you”。
 
 ## 本地数据是真实数据
 

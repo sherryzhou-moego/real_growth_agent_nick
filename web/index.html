@@ -2901,6 +2901,114 @@
      The page opens in its ready state with the new-lead task on: see liveStart(). ── */
   const LIVE_TASKS = ['lead'];
   const LIVE_HIDDEN_NAV = ['reports', 'insight', 'business', 'clients', 'can'];
+
+  /* ── 03-live-agent (piece 2b): real data. The page is served by `python -m runtime serve` (127.0.0.1 only) and reads
+     GET /api/state (data/<shop>/state.json, built by core/state.py) every LIVE_POLL_MS. Nothing here writes anything.
+       LIVE.state   the last state.json, or null until the first answer
+       LIVE.data    the lead task's data set, in the shape TASK_DATA documents: people built from state.leads, no script
+                    (events: []), so the demo clock does not move. state.sim.now = state.clock.now_min: minutes from Monday
+                    00:00 of the as-of week, shop time, the scale every history entry uses.
+       A person has p.live = the lead's record from state.json (state, consent, origin…). Every record's origin is "real"
+       today; simulated and typed ones come with later pieces.
+     Shown from real data: the lead list, its counts and numbers, the drawer, the Dashboard card and strip, the as-of date.
+     Names: owner first name and pet name only. Every string from state.json goes through esc(). */
+  const LIVE_KEY = 'ap:lead:real';
+  const LIVE_POLL_MS = 3000;
+  const liveEmpty = () => ({ live: true, idle: 'No messages yet', listAll: true, people: [], events: [] });
+  const LIVE = { state: null, etag: null, error: null, data: liveEmpty() };
+  const LIVE_SAY = { staff_text: ['Texted by your team', 'Your team · text'], auto_text: ['Automatic text from MoeGo', 'MoeGo automation · text'] };
+  function liveEntry(l, e) {
+    if (e.kind === 'created') return say('ok', `New lead · ${esc(l.source_label)}`, 'grey');
+    const text = esc(e.text || '');
+    if (e.kind === 'inbound') return say('text', 'Replied', 'green', ...(text ? [['rin', '', text]] : []));
+    const [what, by] = LIVE_SAY[e.kind] || ['Message', 'Message'];
+    return say('text', what, 'grey', ...(text ? [['rout', by, text]] : []));
+  }
+  function livePeople(st) {
+    const day = s => { const d = new Date(s.replace(' ', 'T')); return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`; };
+    return st.leads.map(l => {
+      const first = esc(l.first_name);
+      const pets = l.pets.map(x => esc(x.name));
+      const info = [
+        ['Pet', l.pets.length ? l.pets.map(x => esc(x.name) + (x.breed ? ` · ${esc(x.breed)}` : '')).join('<br>') : 'Not on file'],
+        ['Came in', `${day(l.created_local)} · ${l.age_days === 0 ? 'today' : `${l.age_days} day${l.age_days === 1 ? '' : 's'} ago`}`],
+        ['Source', esc(l.source_label)],
+        ...(l.abandon_label ? [['Left booking at', esc(l.abandon_label)]] : []),
+        ['State', esc(l.state_label)],
+        ['Texting', esc(l.consent_label)],
+        ['Email', l.email_allowed ? 'Allowed' : 'Not allowed, or no address'],
+        ['Your team', l.staff_texts ? `${l.staff_texts} text${l.staff_texts === 1 ? '' : 's'}${l.hours_to_first_staff_text === null ? '' : ` · first one after ${l.hours_to_first_staff_text} hours`}` : 'No text yet'],
+        ['Origin', `${esc(l.origin)} · snapshot`]
+      ];
+      return { id: l.id, first, owner: first, pet: pets.length ? pets.join(', ') : 'no pet on file', live: l, info,
+        tags: l.can_text ? [] : ['Cannot be texted'], pref: 'Text', step: 1, talk: l.state === 'replied_not_booked',
+        hist: l.events.map(e => ({ t: e.at_min, e: liveEntry(l, e) })) };
+    });
+  }
+  function liveApply(st) {
+    LIVE.state = st;
+    LIVE.data = { ...liveEmpty(), people: livePeople(st) };
+    delete state.sims[LIVE_KEY];                       // the list is rebuilt from the new data
+    state.sim.now = st.clock.now_min;
+    if (state.drawer && state.drawer.key === LIVE_KEY && !LIVE.data.people.some(p => p.id === state.drawer.who)) state.drawer = null;
+    const ui = state.taskUi[LIVE_KEY];
+    if (ui && ui.num && ui.num !== 'won' && !st.task.by_state[ui.num]) ui.num = null;
+    render();
+  }
+  async function livePoll() {
+    try {
+      const r = await fetch('/api/state', { cache: 'no-store', headers: LIVE.etag ? { 'If-None-Match': LIVE.etag } : {} });
+      if (r.status === 200) { const st = await r.json(); LIVE.etag = r.headers.get('ETag'); LIVE.error = null; liveApply(st); }
+      else if (r.status !== 304) throw new Error(`state: ${r.status}`);
+      else if (LIVE.error) { LIVE.error = null; render(); }
+    } catch (err) {
+      if (!LIVE.error) { LIVE.error = String(err); render(); }
+    }
+    setTimeout(livePoll, LIVE_POLL_MS);              // not schedule(): clearTimers() must not stop the poll
+  }
+  const liveAsOf = () => (LIVE.state ? `${esc(LIVE.state.as_of.label)}, shop time` : '');
+  const liveStatus = () => (LIVE.error ? (LIVE.state ? `Server not answering · showing data as of ${LIVE.state.as_of.label}` : 'No data · start it with: python -m runtime serve')
+    : LIVE.state ? `Real data as of ${LIVE.state.as_of.label} (shop time)` : 'Loading real data…');
+  const LIVE_NUMS = [['not_contacted', 'lead', 'No text from your team yet'], ['contacted_no_reply', 'text', 'Your team texted, no answer'], ['replied_not_booked', 'text', 'The lead wrote back']];
+  // The numbers on top of the lead task: the real leads by state, then what the agent has booked (nothing yet).
+  function liveNums(view) {
+    const t = LIVE.state ? LIVE.state.task : { by_state: {}, state_labels: {} };
+    return [...LIVE_NUMS.map(([id, ico, sub]) => [id, t.state_labels[id] || id, t.by_state[id] || 0, ico, sub]),
+      ['won', 'Booked by the agent', 0, 'booked', 'Nothing has been sent']];
+  }
+  function liveDashCard(f, view, top, open) {
+    const st = LIVE.state;
+    if (!st) return `<div class="ds-card on" ${open}>${top('')}<div class="ds-body"><div class="ds-now"><i class="dot none"></i><span>${liveStatus()}</span></div></div></div>`;
+    const t = st.task, segs = [['going', 'not_contacted'], ['person', 'contacted_no_reply'], ['closed', 'replied_not_booked']].map(([cls, id]) => [cls, t.by_state[id] || 0, t.state_labels[id].toLowerCase()]).filter(x => x[1]);
+    return `
+      <div class="ds-card on" ${open}>
+        ${top('<span class="tag st neutral">Real data</span>')}
+        <div class="ds-body">
+          <div class="ds-reach tnum">
+            <div class="ds-rtop"><span><b class="${t.worked ? '' : 'zero'}">${t.worked}</b>${t.worked === 1 ? 'lead' : 'leads'} to work on</span><small><b>${t.can_text}</b> can be texted · ${t.cannot_text} cannot</small></div>
+            <div class="ds-bar" aria-hidden="true">${segs.map(([k, n]) => `<i class="${k}" style="flex-grow:${n}"></i>`).join('')}</div>
+            <div class="ds-key">${segs.map(([k, n, word]) => `<span><i class="${k}"></i><b>${n}</b> ${word}</span>`).join('') || '<span>No open leads</span>'}</div>
+          </div>
+          <div class="ds-now"><i class="dot none"></i><span>Not booked, last ${t.work_window_days} days · nothing has been sent</span></div>
+        </div>
+      </div>
+    `;
+  }
+  function liveSummary() {
+    const st = LIVE.state;
+    if (!st) return [['head', `<div class="ds-sum-head"><h2>${liveStatus()}</h2></div>`]];
+    const f = st.funnel, t = st.task, n = x => x.toLocaleString('en-US');
+    const since = new Date(`${f.since}T00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const tile = (lbl, num, small, sub) => `<span class="gs-lbl">${lbl}</span><span class="gs-num tnum">${num}<small>${small}</small></span><span class="gs-sub tnum">${sub}</span>`;
+    return [
+      ['head', `<div class="ds-sum-head"><h2>New leads · real data as of ${liveAsOf()}</h2></div>`],
+      ['flow', [
+        ['done', tile(`New leads since ${since}`, n(f.leads), 'leads', `<b>${n(f.booked)}</b> booked (${Math.round(f.booked_rate * 100)}%) · <b>${n(f.not_booked)}</b> not booked`), 'gs-st done'],
+        ['mid', tile('Not booked, all time', n(f.not_booked), 'leads', `${n(f.not_booked_all.not_contacted)} not contacted · ${n(f.not_booked_all.contacted_no_reply)} contacted, no reply · ${n(f.not_booked_all.replied_not_booked)} replied`), 'gs-st mid'],
+        ['next', tile('The agent works on', n(t.worked), t.worked === 1 ? 'lead' : 'leads', `${t.can_text} can be texted · the other ${n(f.not_booked - t.worked)} are older, from a call or text, or already a client`), 'gs-st next']
+      ], 'gs-flow']
+    ];
+  }
   const shownDaily = () => DAILY.filter(f => LIVE_TASKS.includes(f.id));
   const flowById = id => FLOWS.find(f => f.id === id) || SUGGESTED.find(f => f.id === id) || (id ? (state.made || []).find(f => f.id === id) : undefined);      // BLOCKS: the last one
 
@@ -8255,8 +8363,9 @@
   function dashExtra() {
     if (state.week === 0 && !state.setupDone) return [];
     return [
-      ['plans', [['head', '<div class="pl-head"><h2>Plans with an end date</h2></div>'], ...planRows().map(r => [r.name, `
-        <div class="pl-row tnum"><div><b>${r.name}</b> · ${r.dates}<p>${r.line}</p></div><div class="pl-side"><small>${r.side}</small>${r.pct === null ? '' : `<div class="pl-bar"><i style="width:${r.pct.toFixed(0)}%"></i></div>`}<button class="link" ${r.go} type="button">${r.link} →</button></div></div>`])], 'panel'],
+      // 03-live-agent (piece 2b): the plans are the demo's story (other tasks, invented results), so they are left out here
+      ...(LIVE_TASKS.length < DAILY.length ? [] : [['plans', [['head', '<div class="pl-head"><h2>Plans with an end date</h2></div>'], ...planRows().map(r => [r.name, `
+        <div class="pl-row tnum"><div><b>${r.name}</b> · ${r.dates}<p>${r.line}</p></div><div class="pl-side"><small>${r.side}</small>${r.pct === null ? '' : `<div class="pl-bar"><i style="width:${r.pct.toFixed(0)}%"></i></div>`}<button class="link" ${r.go} type="button">${r.link} →</button></div></div>`])], 'panel']]),
       ['signals', [['head', `<div class="pl-head"><h2>Passed on to you</h2>${srcReal}</div>`], ...SIGNALS.map((x, i) => [`s${i}`, `<div class="pl-row tnum"><div><b>${x.title}</b><p>${x.data}</p></div><div class="pl-side"><small>${x.note} I’m only passing this on.</small></div></div>`])], 'panel']
     ];
   }

@@ -4,7 +4,7 @@ The user's own test version of a Growth Agent: a Python program on the user's Ma
 
 Scope: **one Autopilot, new lead follow-up.** A second agent (the customer simulator) plays the customer. Leads are tagged from their messages. The user can ask the agent questions as the shop owner (Ask panel). Out of scope: the other four Autopilots, a second shop, live or timed pulling from Redshift, any real sending.
 
-Pieces, in the plan's numbering: 1, 2a, 2b, 3a, 3b, 4, 5, 6, 7a, 7b, 8, 9. Piece 1 (data layer and lead monitor) is built. Pieces 1 to 4 make no model calls; the first is piece 5.
+Pieces, in the plan's numbering: 1, 2a, 2b, 3a, 3b, 4, 5, 6, 7a, 7b, 8, 9. Built: piece 1 (data layer and lead monitor), 2a (page shell), 2b (local server, `state.json`, real leads in the page). Pieces 1 to 4 make no model calls; the first is piece 5.
 
 ## Hard constraints
 
@@ -37,6 +37,8 @@ From this folder, with the virtual environment (`python3 -m venv .venv && .venv/
 .venv/bin/python -m runtime check               # compare the snapshot with the data inventory (counts only)
 .venv/bin/python -m runtime leads --monitor     # lead funnel and open leads by state; writes data/<shop>/leads.json
 .venv/bin/python -m runtime leads --monitor --all   # list every lead that has not booked
+.venv/bin/python -m runtime serve               # the page: rebuilds leads.json and state.json, serves web/ on http://127.0.0.1:8775/ (Ctrl+C stops it)
+.venv/bin/python -m runtime serve --port 8780 --no-rebuild   # another port; serve the state.json already there
 .venv/bin/python -m unittest discover -s tests  # tests; they never touch Redshift or a model
 ```
 
@@ -50,7 +52,7 @@ From this folder, with the virtual environment (`python3 -m venv .venv && .venv/
 docs/         documents about this project, each with a `.zh.md` twin
   plan.md, plan-review.md, services-research.md, nick-data-inventory.md
   handover/     notes the build sessions left for each other (piece 1, lead definition, services research). Piece 2a's note is `web/live-agent-notes.md`
-knowledge/    knowledge that is not about one shop; rules and the candidate list in `knowledge/README.md`. No entries yet
+knowledge/    knowledge that is not about one shop; rules and the candidate list in `knowledge/README.md`. Five entries
 runtime/      the single command line (`python -m runtime <command>`). A new command = one `_add_<name>` function in cli.py, listed in COMMANDS
 core/         code
   shop.py       loads shop.yaml; the only source of the company scope
@@ -59,6 +61,8 @@ core/         code
   snapshot.py   `snapshot` command
   check.py      `check` command
   leads.py      `leads --monitor`: lead definitions, states, funnel (reads the snapshot only)
+  state.py      builds `state.json`, what the page reads, from leads.json and the snapshot
+  serve.py      `serve`: the local server (127.0.0.1 only, read-only) for web/ and `/api/state`
 tests/        unit tests; the Redshift runner is stubbed
 shops/<shop>/ content, not code
   shop.yaml, rules.yaml, inventory-counts.yaml, services.yaml     exist now (rules.yaml is empty until piece 3a)
@@ -66,11 +70,22 @@ shops/<shop>/ content, not code
 web/          the local page (`index.html`), copied from the Nick demo `01-main`; local only, never published. What was changed: `web/live-agent-notes.md`
 data/<shop>/  real data, local only
   snapshot.sqlite   rebuilt whole by a pull; holds nothing else
-  leads.json        written by `leads --monitor`
-  state.sqlite, state.json, api-key   later pieces: ledger, conversation log, bookings, tags; what the page reads; the user's API key
+  leads.json        written by `leads --monitor` and by `serve`
+  state.json        what the page reads; written by `serve` (core/state.py). Holds first names, pet names and message text
+  state.sqlite, api-key   later pieces: ledger, conversation log, bookings, tags; the user's API key
 ```
 
 The page is `web/` (pieces 2a and 2b), a local-only copy of the Nick demo's `01-main` (`../demos/nick/versions/01-main/`, which must not change). Read `web/live-agent-notes.md` before touching it; search `index.html` by name and read by line range, never whole.
+
+## The page and its data
+
+- `serve` binds to 127.0.0.1 and nothing else (`HOST` in `core/serve.py`); do not make it configurable. It answers GET only, refuses other host names, and serves page files from `web/` plus `GET /api/state`. Later pieces add their endpoints in `core/serve.py`, with the same host check.
+- `state.json` is built by `core/state.py` from `leads.json` and the snapshot. Every record carries `origin` (`real` today). The page may show the owner's first name, pet name and breed, and message text; never a last name, phone or email. `mask()` replaces phones and emails inside message text: keep it on every text that goes to the page.
+- The page reads `/api/state` every 3 seconds (`livePoll` in `web/index.html`, block marked `piece 2b`) and redraws. The server reads `state.json` from disk on each request, so whatever rewrites that file shows up in the page. `serve` rebuilds it on start only: call `write_state(shop)` after a change.
+- Time in `state.json`: minutes from Monday 00:00, shop time, of the week of the as-of date (`clock.now_min`, each event's `at_min`). This is the demo page's own time scale.
+- `web/index.html` holds no customer data; all of it comes from `state.json` in `data/`. Keep it that way: the page file is tracked by git, `data/` is not.
+- Preview from Claude Code: the `growth-agent-web` entry in `../.claude/launch.json` runs `serve` on port 8775.
+- Hand-over: `docs/handover/piece-2b-handover.md`.
 
 ## Working with the snapshot
 

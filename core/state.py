@@ -48,7 +48,7 @@ MAX_MESSAGES = 40          # per lead, newest kept
 MAX_TEXT = 1200            # characters per message
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-_PHONE = re.compile(r"(?<!\w)(?:\+?\d[\s().-]?){9,14}\d(?!\w)")
+_PHONE = re.compile(r"(?<!\w)\+?\(?\d(?:[\s().-]{0,2}\d){9,14}(?!\w)")      # 10 to 15 digits, with the usual separators
 
 
 def mask(text):

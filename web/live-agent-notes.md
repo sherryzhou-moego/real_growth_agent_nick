@@ -8,7 +8,7 @@ Local only. Never publish this folder: it will hold real lead data. `01-main` is
 
 ## Piece 2a (December 22, 2026): the page shell
 
-Everything is hidden, nothing is deleted. Search `index.html` for `03-live-agent` to find every change (9 places).
+Everything is hidden, nothing is deleted. Search `index.html` for `03-live-agent` to find every change of pieces 2a and 2b.
 
 | What | How | To bring it back |
 |---|---|---|
@@ -39,6 +39,32 @@ All of it is inline JavaScript in `index.html`. Nothing is fetched.
 
 The page redraws from `state` through `render()`, part by part (`patch`, `setHtml`), so a poll can replace data and call `render()` without losing scroll or the open drawer.
 
+## Piece 2b (December 22, 2026): real data in the page
+
+The page is served by `python -m runtime serve` (127.0.0.1 only) and reads `GET /api/state` every 3 seconds. Search `index.html` for `piece 2b` (8 marked places) and for `view.data.live` and `p.live`. The main block sits right after `LIVE_HIDDEN_NAV`. The section above, "Where the page reads its lead data", describes the demo data: the lead task no longer uses `TASK_DATA.lead`.
+
+| What | How |
+|---|---|
+| The lead list | `apView()` gives the lead task the data set `LIVE.data` (key `ap:lead:real`), built by `livePeople()` from `state.leads`. It has no script (`events: []`), so the demo clock does not move. The demo's sample leads in `TASK_DATA.lead` are still in the file and are never shown |
+| A lead's state | Each person has `p.live`, the lead's record from `state.json`. `stepPill()` shows its state; all leads sit on the In progress tab |
+| The numbers on top of the task | `liveNums()`: leads by state, then "Booked by the agent" (0). Clicking a number filters the list (`numOf`) |
+| The drawer | Facts from `p.live` (`livePeople`), then one timeline line per real event. Real messages use two new bubble kinds in `renderEntryBody`, `rout` and `rin`, labelled "real" and never "Growth Agent" |
+| Dashboard | `liveSummary()` replaces the strip "Since you turned on Autopilot" with the real funnel; `liveDashCard()` replaces the lead card |
+| The as-of date | `liveStatus()`, next to the logo on every screen, and in the Dashboard strip's heading. It also says when the server does not answer |
+| Polling | `livePoll()` sends the last ETag and gets 304 while nothing changed; `liveApply()` swaps the data, sets `state.sim.now` and calls `render()`. An open drawer stays open unless its lead is gone |
+| Time | `state.sim.now = clock.now_min` and each entry's `t = at_min`: minutes from Monday 00:00 of the as-of week, shop time. The demo's `fmtPast` and `dowOf` work unchanged |
+| Escaping | Every string from `state.json` goes through `esc()` before it becomes HTML |
+
+Left out because it showed invented results next to real numbers: the Dashboard's "Plans with an end date" (`dashExtra`). It comes back when every task is in `LIVE_TASKS`.
+
+Still the demo's own content, not real: Memory, the Ask chat, the task's flow chart, steps, wording and Settings (its Skip lists name made-up clients), the "Running" pill next to the task name, and the Dashboard's "Passed on to you" (real shop figures from December 14, 2026, not from the snapshot). The Dashboard's "Needs you" and "Handed to your team" are empty because no script plays.
+
+What the next pieces plug into:
+
+- A draft, a planned step or an agent message: give the person `next: { t, what }` and more `hist` entries in `livePeople()`. The drawer already draws "Planned" and the list's Next column from them.
+- Simulated and typed records: every lead and event in `state.json` has `origin`; the bubbles print it.
+- The Done tab lists people with `done: OUTCOME.*`. No real lead has one yet.
+
 ## Preview
 
-Until `python -m runtime serve` exists (piece 2b): the `growth-agent-web` entry in `../../.claude/launch.json` (port 8775), then `/index.html`.
+`python -m runtime serve` from `growth-agent-runtime/`, then `http://127.0.0.1:8775/`. From Claude Code: the `growth-agent-web` entry in `../../.claude/launch.json` runs the same command.

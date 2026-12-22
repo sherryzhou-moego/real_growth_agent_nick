@@ -8,7 +8,7 @@
 
 ## 第 2a 块（2026 年 12 月 22 日）：页面外壳
 
-全部是隐藏，没有删除。在 `index.html` 里搜 `03-live-agent` 可以找到每一处改动（9 处）。
+全部是隐藏，没有删除。在 `index.html` 里搜 `03-live-agent` 可以找到第 2a、2b 块的每一处改动。
 
 | 什么 | 怎么做的 | 怎么恢复 |
 |---|---|---|
@@ -39,6 +39,32 @@
 
 页面通过 `render()` 从 `state` 局部重绘（`patch`、`setHtml`），所以轮询可以替换数据后调用 `render()`，不会丢滚动位置，也不会关掉打开的抽屉。
 
+## 第 2b 块（2026 年 12 月 22 日）：页面里的真实数据
+
+页面由 `python -m runtime serve` 提供（只在 127.0.0.1 上），每 3 秒读一次 `GET /api/state`。在 `index.html` 里搜 `piece 2b`（8 处有标记），以及 `view.data.live` 和 `p.live`。主要的一段代码紧跟在 `LIVE_HIDDEN_NAV` 后面。上面“页面从哪里读线索数据”一节讲的是 demo 数据：线索任务已经不再用 `TASK_DATA.lead`。
+
+| 什么 | 怎么做的 |
+|---|---|
+| 线索列表 | `apView()` 给线索任务的数据是 `LIVE.data`（键 `ap:lead:real`），由 `livePeople()` 从 `state.leads` 生成。它没有脚本（`events: []`），所以 demo 的时钟不走。`TASK_DATA.lead` 里 demo 编的线索还在文件里，但不再显示 |
+| 线索的状态 | 每个人带一个 `p.live`，就是 `state.json` 里这条线索的记录。`stepPill()` 显示它的状态；所有线索都在 In progress 标签下 |
+| 任务顶部的数字 | `liveNums()`：按状态分的线索数，然后是 “Booked by the agent”（0）。点数字可以筛选列表（`numOf`） |
+| 抽屉 | 资料来自 `p.live`（`livePeople`），然后每个真实事件一行时间线。真实消息用 `renderEntryBody` 里两种新的气泡 `rout` 和 `rin`，标着 “real”，不会标成 “Growth Agent” |
+| Dashboard | `liveSummary()` 用真实漏斗替换了 “Since you turned on Autopilot” 那一条；`liveDashCard()` 替换了线索卡片 |
+| 数据日期 | `liveStatus()`，每个页面 logo 旁边都有，Dashboard 数字条的标题里也有。服务器不响应时它也会说明 |
+| 轮询 | `livePoll()` 带上一次的 ETag，没变化时拿到 304；`liveApply()` 换数据、设置 `state.sim.now`、调用 `render()`。打开着的抽屉不会关，除非那条线索没了 |
+| 时间 | `state.sim.now = clock.now_min`，每条记录的 `t = at_min`：从数据日期那一周的周一 00:00 起算的分钟数，店铺时间。demo 的 `fmtPast` 和 `dowOf` 不用改 |
+| 转义 | 来自 `state.json` 的每个字符串在变成 HTML 之前都经过 `esc()` |
+
+去掉了 Dashboard 的 “Plans with an end date”（`dashExtra`），因为它在真实数字旁边显示编的结果。等所有任务都进了 `LIVE_TASKS`，它会自己回来。
+
+仍是 demo 自己的内容，不是真实的：Memory、Ask 聊天、任务的流程图、步骤、话术和 Settings（它的 Skip 列表里是编的客户名）、任务名旁边的 “Running” 标签，以及 Dashboard 的 “Passed on to you”（2026 年 12 月 14 日的真实店铺数字，不是来自快照）。Dashboard 的 “Needs you” 和 “Handed to your team” 是空的，因为没有脚本在播放。
+
+后面几块接在哪里：
+
+- 草稿、计划中的步骤或 agent 的消息：在 `livePeople()` 里给这个人加 `next: { t, what }` 和更多 `hist` 条目。抽屉的 “Planned” 行和列表的 Next 列已经会按它们画。
+- 模拟的和手动输入的记录：`state.json` 里每条线索和每个事件都有 `origin`；气泡会把它显示出来。
+- Done 标签列出带 `done: OUTCOME.*` 的人。目前没有真实线索有这个值。
+
 ## 预览
 
-在 `python -m runtime serve` 做出来之前（第 2b 块）：用 `../../.claude/launch.json` 里的 `growth-agent-web`（端口 8775），然后打开 `/index.html`。
+在 `growth-agent-runtime/` 下运行 `python -m runtime serve`，然后打开 `http://127.0.0.1:8775/`。在 Claude Code 里：`../../.claude/launch.json` 的 `growth-agent-web` 运行的是同一条命令。
