@@ -137,6 +137,22 @@ The page can now have the model write a draft, and holds the API key setting. Ne
 
 Still the demo's own content: the Ask chat, the task's flow chart, steps, wording and Settings, "Passed on to you" on the Dashboard. The key setting sits on the Memory page because the demo's own Settings screen belongs to the task and is still the demo's.
 
+## Piece 6 (December 22, 2026): lead tags in the drawer
+
+The lead drawer shows the lead's tags. No new request: the tags come with `GET /api/state` (`core/state.py`, `core/tags.py`; see `../docs/handover/piece-6-handover.md`). Search `index.html` for `piece 6` (2 marked places) and `liveTagsHtml`. CSS classes start with `lt-`, next to `.td-info`.
+
+| What | How |
+|---|---|
+| The data | `state.json` → `leads[].tags`: `null` when the lead has not been tagged; else a list of `{ key, label, confidence, origin, note, evidence }`, where `evidence` is `{ text, from, at_local }` or `null`. Top-level `tags` holds counts and is not shown yet |
+| The row | `liveTagsHtml(l)`, called in `renderTaskDrawer` at the end of the facts block (`dl.td-info`), for real leads only. Its label is "Lead tags"; the demo's own "Tags" row (`p.tags`, "Cannot be texted") is still above it |
+| Not tagged | "Not tagged yet" |
+| No signal | The one tag `no_signal`: "No signal", its note (why) and its origin |
+| A tag | A `<details>`: the chip, then "high confidence · real". Opened, it shows the message behind the tag with who wrote it, when, and "real". The server has masked phones and emails in the text and replaced the lead's last name; the page puts it through `esc()` |
+
+A tag that is opened closes again when the page redraws after new data; the page redraws only when `state.json` changed.
+
+Not in the page: the tag list, approving it, accepting a new tag, the review of 30. They are commands (`python -m runtime tags`).
+
 ## Preview
 
 `python -m runtime serve` from `growth-agent-runtime/`, then `http://127.0.0.1:8775/`. A `serve` started before a code change still runs the old code (the page is read from disk, the server is not): restart it. From Claude Code: the `growth-agent-web` entry in `../../.claude/launch.json` runs the same command.

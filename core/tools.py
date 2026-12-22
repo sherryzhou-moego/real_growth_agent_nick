@@ -83,8 +83,9 @@ def get_lead_card(shop: Shop, con: sqlite3.Connection, lead: dict, token: str, n
     }
 
 
-def card_text(card: dict) -> str:
-    """The card as lines for a request. Labels are lower case and fixed."""
+def card_text(card: dict, messages_shown=False) -> str:
+    """The card as lines for a request. Labels are lower case and fixed.
+    messages_shown: the request also carries the lead's messages (the tagger), so the card does not say they are hidden."""
     lines = [f"lead: {card['token']}",
              f"source: {card['source']}",
              f"created: {card['created']} ({card['days_since_created']} days ago)",
@@ -95,7 +96,7 @@ def card_text(card: dict) -> str:
                  + (f" (the first one {card['days_since_first_shop_text']} days ago)"
                     if card["days_since_first_shop_text"] is not None else ""))
     lines.append(f"messages from the customer: {card['customer_messages_so_far']}"
-                 + (f" (the last one {card['days_since_last_customer_message']} days ago; you cannot see what it said)"
+                 + (f" (the last one {card['days_since_last_customer_message']} days ago{'' if messages_shown else '; you cannot see what it said'})"
                     if card["days_since_last_customer_message"] is not None else ""))
     if card["consent"]:
         lines.append(f"consent: {card['consent']}")

@@ -21,7 +21,7 @@ Everything the project needs is here, so the folder can be handed over as one pi
 
 The only thing it uses from outside is `../tools/rsq.sh`, the read-only Redshift script, and only `snapshot` needs it.
 
-## What exists now (pieces 1, 2a, 2b, 3a, 3b, 4 and 5 of the plan)
+## What exists now (pieces 1, 2a, 2b, 3a, 3b, 4, 5 and 6 of the plan)
 
 | Part | What it does |
 |---|---|
@@ -42,13 +42,14 @@ The only thing it uses from outside is `../tools/rsq.sh`, the read-only Redshift
 | Outgoing check (5) | `core/outgoing.py`, a guardrail in code: every request is searched before it leaves, and one that holds a phone number, an email address or an owner's name is refused and not sent |
 | Model log (5) | Every call, and every refused request, is a row in the ledger (`model_calls`): exactly what was sent and what came back. The page shows it under Settings |
 | `write` (5) | The same as the page's "Write with the agent" for every waiting draft, from the command line. `write --dry-run` builds each request and runs the outgoing check without calling anything |
+| `tags` (6) | Lead tags, in two steps. `tags --propose`: the model reads 200 message threads, sampled from every customer who wrote something, and writes a tag list to `shops/liberty-dog-spa/tags.yaml` (names, descriptions and counts, never a quoted message) for you to edit and approve (`tags --approve`). `tags --run`: the model tags every lead in the snapshot, and only leads, one call per lead that has messages a person wrote; the other leads get "no signal" with no call. Each tag keeps a confidence and the message behind it. `tags --review` writes 30 tagged leads to a local file for you to check. Messages go to the model scrubbed: no phone, no email, no name. A tag is never about health, money, family, ethnicity or religion: code drops such a tag. Both steps wait for the API key; `--dry-run` shows what would be sent without calling anything |
 | `slots` (4) | Computes the open first-visit times of the next 14 days from the snapshot: staff availability inside the shop's hours, minus booked services and calendar blocks that are not cancelled, minus the local bookings. Prints them by day and staff, then the backtest: how many real booked services start inside the computed availability (pass mark 95%; on the current snapshot 96.9%, so slots are "verified"). It writes nothing |
 | Bookings (4) | A booking is a row in the ledger, marked `simulated` or `typed`, never `real`, and nothing is written to MoeGo. **The same slot cannot be booked twice**: a guardrail checks every booking against the computed open slots and the ledger refuses an overlap. Today a booking is a test made by hand (the Schedule page, or `slots --book`); the agent books from a conversation in a later piece |
 | `serve` | The local server for the page, on 127.0.0.1 only. It rebuilds `leads.json`, runs `plan`, writes `data/liberty-dog-spa/state.json`, then serves `web/` and the page's data. Its only write requests are the four approval actions, the two booking actions (book a test, cancel), saving, testing or removing the API key, and "write this draft", accepted from its own page only. It sends nothing to a customer |
 | Page | `web/index.html`: the local page, copied from the Nick demo `01-main`. Local only, never published. It shows the real leads the agent works on, their states and counts, and the date the data is from. What was changed: `web/live-agent-notes.md` |
-| Tests | 186 tests: the SELECT-only rule, the company scope, the lead definitions, the page's data (`state.json`), the local server, every guardrail (allowed and blocked), the ledger, the plan, every approval action and endpoint with its refusals, open slots, the backtest, bookings and the double-booking guardrail, and the outgoing check, the API key file and the model's writing with a stand-in for the model |
+| Tests | 206 tests: the SELECT-only rule, the company scope, the lead definitions, the page's data (`state.json`), the local server, every guardrail (allowed and blocked), the ledger, the plan, every approval action and endpoint with its refusals, open slots, the backtest, bookings and the double-booking guardrail, the outgoing check, the API key file and the model's writing with a stand-in for the model, and the tag list, the tagger and the tags in the page's data |
 
-A model is called only when you saved a key and ask for a draft or press Test; the tests never call one. Nothing pulls from Redshift on its own: to see newer data, run `snapshot` again by hand.
+A model is called only when you saved a key and ask for a draft, press Test, or run `tags --propose` or `tags --run`; the tests never call one. Nothing pulls from Redshift on its own: to see newer data, run `snapshot` again by hand.
 
 ## How to run
 
@@ -61,6 +62,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # first tim
 .venv/bin/python -m runtime leads --monitor
 .venv/bin/python -m runtime plan
 .venv/bin/python -m runtime write --dry-run
+.venv/bin/python -m runtime tags
 .venv/bin/python -m runtime slots --days 14
 .venv/bin/python -m runtime serve
 .venv/bin/python -m unittest discover -s tests
@@ -102,6 +104,16 @@ Letting the agent write (piece 5):
 4. "Show what went to the model" under Settings lists every call: the request and the answer.
 
 If the agent cannot write a draft (no key, the API refused, the outgoing check found a phone, an email or a name), the draft keeps its wording and the reason is shown on it.
+
+Lead tags (piece 6), from `growth-agent-runtime/`, after a key is saved:
+
+1. `.venv/bin/python -m runtime tags --propose`: five model calls. It prints the proposed tags with counts and writes `shops/liberty-dog-spa/tags.yaml`.
+2. Open that file. Change a label or a description, delete a tag, add one. Then `.venv/bin/python -m runtime tags --approve`.
+3. `.venv/bin/python -m runtime tags --run`: one call per lead with messages (242 on the current snapshot; the other 339 leads get "no signal" with no call). `--limit 20` tags a first 20; run it again later and it goes on where it stopped.
+4. `.venv/bin/python -m runtime tags --review`, then open `data/liberty-dog-spa/tags-review.html` in a browser: 30 leads, each with its tags, the message behind each tag and the messages a person wrote. Tick right, wrong or missing for each. Do this before the tags are relied on.
+5. In the page, a lead's drawer shows "Lead tags": each tag with its confidence and origin; click one to see the message behind it. A lead that was not tagged yet says so.
+
+`.venv/bin/python -m runtime tags` with no option prints where things stand, counts only. If the tagger proposes a tag that is not on the list, it is listed there and applies only after `tags --accept KEY`.
 
 Approving a draft:
 

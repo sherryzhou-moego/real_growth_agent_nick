@@ -137,6 +137,22 @@ Schedule 标签现在是预约状态页。它的数据是 `state.json` → `sche
 
 仍然是演示页自己的内容：Ask 聊天、任务的流程图、步骤、文案和 Settings，以及 Dashboard 上的 "Passed on to you"。密钥设置放在 Memory 页，是因为演示页自己的 Settings 界面属于任务，而且还是演示页的内容。
 
+## 第 6 块（2026 年 12 月 22 日）：抽屉里的线索标签
+
+线索抽屉现在显示这条线索的标签。没有新增请求：标签随 `GET /api/state` 一起来（`core/state.py`、`core/tags.py`；见 `../docs/handover/piece-6-handover.md`）。在 `index.html` 里搜索 `piece 6`（2 处标记）和 `liveTagsHtml`。CSS 类名以 `lt-` 开头，在 `.td-info` 旁边。
+
+| 内容 | 做法 |
+|---|---|
+| 数据 | `state.json` → `leads[].tags`：线索还没打标签时是 `null`；否则是一组 `{ key, label, confidence, origin, note, evidence }`，其中 `evidence` 是 `{ text, from, at_local }` 或 `null`。顶层的 `tags` 是数量，页面还没有显示 |
+| 那一行 | `liveTagsHtml(l)`，在 `renderTaskDrawer` 里信息块（`dl.td-info`）的末尾调用，只用于真实线索。行名是 "Lead tags"；演示页自己的 "Tags" 行（`p.tags`，"Cannot be texted"）还在它上面 |
+| 没打标签 | "Not tagged yet" |
+| 无信号 | 只有 `no_signal` 这一个标签："No signal"，加它的 note（原因）和 origin |
+| 一个标签 | 一个 `<details>`：小标签，然后是 "high confidence · real"。展开后显示这个标签依据的消息，写明谁写的、什么时候、以及 "real"。服务器已经遮掉文字里的电话和邮箱，并替换了线索的姓；页面再用 `esc()` 处理 |
+
+展开的标签在页面因新数据重绘时会收起；页面只在 `state.json` 有变化时才重绘。
+
+不在页面里的：标签清单、批准清单、接受新标签、30 条抽查。这些都是命令（`python -m runtime tags`）。
+
 ## 预览
 
 在 `growth-agent-runtime/` 下运行 `python -m runtime serve`，然后打开 `http://127.0.0.1:8775/`。改代码之前启动的 `serve` 仍在跑旧代码（页面是从磁盘读的，服务器不是）：要重启它。在 Claude Code 里：`../../.claude/launch.json` 的 `growth-agent-web` 运行的是同一条命令。

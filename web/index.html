@@ -1049,6 +1049,14 @@
   .td-info > div:first-child { border-top: 0; }
   .td-info dt { flex: 0 0 86px; color: var(--n-600); }
   .td-info dd { margin: 0; min-width: 0; color: var(--n-900); font-weight: 600; }
+  /* 03-live-agent (piece 6): lead tags in the drawer */
+  .td-info dd.lt-none { font-weight: 400; color: var(--n-600); }
+  .lt-tags { display: grid; gap: 4px; flex: 1; }
+  .lt-tag summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .lt-tag summary::-webkit-details-marker { display: none; }
+  .lt-meta { font-size: 11.5px; font-weight: 400; color: var(--n-600); }
+  .lt-ev { display: grid; gap: 3px; margin: 4px 0 6px; padding: 8px 10px; border-radius: 8px; background: var(--n-200); font-weight: 400; }
+  .lt-ev q { font-size: 12.5px; line-height: 17px; color: var(--n-800); white-space: pre-wrap; word-break: break-word; }
   .td-sec { font-size: 12px; font-weight: 700; color: var(--n-600); }
   .td-todo { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; line-height: 17px; color: var(--n-800); background: color-mix(in srgb, var(--brand-200) 30%, white); }
   .td-todo.ok { background: var(--n-200); color: var(--n-700); }
@@ -3000,6 +3008,17 @@
         tags: l.can_text ? [] : ['Cannot be texted'], pref: 'Text', step: done ? null : 1, done, next, talk: l.shown_state === 'replied_not_booked',
         hist: l.events.map(e => ({ t: e.at_min, e: liveEntry(l, e) })) };
     });
+  }
+  // 03-live-agent (piece 6): the lead's tags in the drawer (state.json: lead.tags; null = not tagged yet). Each tag shows its
+  // confidence and origin, and opens to the message behind it. The server has masked that text; esc() as everywhere.
+  function liveTagsHtml(l) {
+    if (!l.tags) return `<div><dt>Lead tags</dt><dd class="lt-none">Not tagged yet</dd></div>`;
+    const real = l.tags.filter(t => t.key !== 'no_signal');
+    if (!real.length) return `<div><dt>Lead tags</dt><dd class="lt-none">No signal${l.tags[0] && l.tags[0].note ? ` · ${esc(l.tags[0].note)}` : ''} · ${esc(l.tags[0] ? l.tags[0].origin : 'real')}</dd></div>`;
+    return `<div><dt>Lead tags</dt><dd class="lt-tags">${real.map(t => `
+      <details class="lt-tag"><summary><span class="tag neutral">${esc(t.label)}</span><span class="lt-meta">${t.confidence ? `${esc(t.confidence)} confidence · ` : ''}${esc(t.origin)}</span></summary>
+        ${t.evidence ? `<div class="lt-ev"><span class="lt-meta">The message behind it · ${esc(t.evidence.from)} · ${esc(t.evidence.at_local)} · real</span><q>${esc(t.evidence.text)}</q></div>` : `<div class="lt-ev"><span class="lt-meta">No message on file for this tag</span></div>`}
+      </details>`).join('')}</dd></div>`;
   }
   // 03-live-agent (piece 3a): leads closed without a booking sit on the Done tab. Not OUTCOME.team: that one opens the demo's hand-off flow.
   const LIVE_DONE = { opted_out: { label: 'Opted out', tone: 'red' }, handed_off: { label: 'Handed off', tone: 'amber' }, declined: { label: 'Not interested', tone: 'grey' }, booked: { label: 'Booked', tone: 'green' } };
@@ -5960,6 +5979,7 @@
         <dl class="td-info">
           ${p.info.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}
           ${p.tags.length ? `<div><dt>Tags</dt><dd>${p.tags.map(tag => `<span class="tag neutral">${tag}</span>`).join(' ')}</dd></div>` : ''}
+          ${p.live ? liveTagsHtml(p.live) : ''}
         </dl>
         <div class="td-sec">In this task</div>
         <ol class="tl">

@@ -16,13 +16,17 @@ Tables (piece 3a; later pieces add the conversation log, bookings, tags and prop
   lead_tokens      the token a lead goes by in a model request (piece 5), e.g. L-0007
   model_calls      the log of what went to the model (piece 5): the request exactly as sent, the answer,
                    how it ended. A request the outgoing check refused is logged without its content
+  lead_tags        a lead's tags (piece 6): tag key, confidence, the id of the message behind it (the text
+                   stays in the snapshot), origin. Tags from real history are `real`; a conversation's
+                   tags carry its origin and never replace the real ones
+  tag_proposals    a new tag the tagger proposed for a lead; it applies only after the user accepts it
   lead_clock       a lead's own clock, once code has advanced it (plan 1.4); absent = the as-of time
   meta             schema version and the snapshot this ledger belongs to
 
 Rules kept here:
 - Every row carries `origin`: real, simulated or typed (plan 1.6); the database refuses anything else.
-  The agent's own messages are `simulated`. Real facts come from the snapshot (core/leads.py), so no
-  command writes a `real` row today; the column still takes one, for a later import.
+  The agent's own messages are `simulated`. Real facts come from the snapshot (core/leads.py); the
+  only `real` rows written here are tags read from a lead's real message history (piece 6).
 - No names, phones or emails: leads are customer ids and message text keeps its placeholders.
 - A ledger belongs to one snapshot. When a new pull changes the as-of time, the old file is moved
   to state-<as-of>.sqlite and a clean one is started (plan 1.6).
@@ -51,12 +55,16 @@ USER_REJECT = "user: "                 # prefix of timed_messages.reason when th
 REWRITTEN = "rewritten: "              # prefix when a rewrite replaced it (piece 5 writes the new draft)
 BOOKING_ORIGINS = ("simulated", "typed")  # a local booking is never real
 BOOKING_STATUSES = ("booked", "cancelled")
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 # Columns added to timed_messages after version 1; added to an older file on open (`_migrate`).
 _ADDED_COLUMNS = {"original_text": "TEXT", "rewrite_requested": "INTEGER NOT NULL DEFAULT 0", "rewrite_of": "INTEGER",
                   "agent_note": "TEXT"}
 # How a model call ended (piece 5). Only `written` and `ask_owner` changed a draft.
 CALL_OUTCOMES = ("written", "ask_owner", "invalid", "refused", "failed", "model_refusal")
+
+
+TAG_CONFIDENCES = ("high", "medium", "low", "")      # '' = the "no signal" row, which claims nothing
+PROPOSAL_STATUSES = ("proposed", "accepted", "declined")
 
 
 class Refused(Exception):
@@ -163,6 +171,30 @@ CREATE TABLE IF NOT EXISTS bookings (
     cancelled_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS bookings_staff_day ON bookings (staff_id, day);
+CREATE TABLE IF NOT EXISTS lead_tags (              -- piece 6. One row per tag of a lead; "no_signal" is a row too
+    id INTEGER PRIMARY KEY,
+    customer_id INTEGER NOT NULL,
+    tag TEXT NOT NULL,                              -- a key of the shop's tags.yaml, or no_signal
+    confidence TEXT NOT NULL DEFAULT '' CHECK (confidence IN {TAG_CONFIDENCES}),
+    evidence_message_id INTEGER,                    -- the snapshot message behind it; the text is never copied here
+    origin TEXT NOT NULL CHECK (origin IN {ORIGINS}),
+    note TEXT NOT NULL DEFAULT '',                  -- for no_signal: why (no thread, automatic messages only, the model found none)
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lead_tags_lead ON lead_tags (customer_id);
+CREATE TABLE IF NOT EXISTS tag_proposals (          -- a tag that is not on the list yet; applies only after the user accepts
+    id INTEGER PRIMARY KEY,
+    customer_id INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    label TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    confidence TEXT NOT NULL DEFAULT '' CHECK (confidence IN {TAG_CONFIDENCES}),
+    evidence_message_id INTEGER,
+    origin TEXT NOT NULL CHECK (origin IN {ORIGINS}),
+    status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN {PROPOSAL_STATUSES}),
+    created_at INTEGER NOT NULL,
+    decided_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS lead_clock (customer_id INTEGER PRIMARY KEY, now INTEGER NOT NULL);
 """
 
@@ -412,6 +444,56 @@ class Ledger:
         self._wrote()
         return cur.lastrowid
 
+    # ── tags (piece 6) ──
+    def tags(self, origins=None) -> dict:
+        """{customer_id: [tag row, ...]}, oldest first."""
+        out = {}
+        for r in self.con.execute("SELECT * FROM lead_tags ORDER BY id"):
+            if origins is None or r["origin"] in origins:
+                out.setdefault(r["customer_id"], []).append(dict(r))
+        return out
+
+    def set_tags(self, customer_id, tags, origin="real", note="") -> int:
+        """Replace this lead's tags of one origin. tags = [{"tag", "confidence", "evidence_message_id"}];
+        an empty list writes the one row `no_signal` with `note`. Rows of another origin are not touched,
+        so a conversation's tags never overwrite the tags from real history (plan 1.9)."""
+        now = int(time.time())
+        self.con.execute("DELETE FROM lead_tags WHERE customer_id = ? AND origin = ?", (customer_id, origin))
+        rows = [(customer_id, t["tag"], t.get("confidence") or "", t.get("evidence_message_id"), origin, "", now) for t in tags]
+        rows = rows or [(customer_id, "no_signal", "", None, origin, note, now)]
+        self.con.executemany("INSERT INTO lead_tags (customer_id, tag, confidence, evidence_message_id, origin, note, created_at) "
+                             "VALUES (?,?,?,?,?,?,?)", rows)
+        self._wrote()
+        return len(rows)
+
+    def add_tag_proposal(self, customer_id, key, label, description="", confidence="", evidence_message_id=None,
+                         origin="real") -> int:
+        cur = self.con.execute(
+            "INSERT INTO tag_proposals (customer_id, key, label, description, confidence, evidence_message_id, origin, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?)", (customer_id, key, label, description, confidence, evidence_message_id, origin, int(time.time())))
+        self._wrote()
+        return cur.lastrowid
+
+    def tag_proposals(self, status="proposed") -> list:
+        return [dict(r) for r in self.con.execute("SELECT * FROM tag_proposals WHERE status = ? ORDER BY id", (status,))]
+
+    def decide_tag_proposal(self, key, accept: bool) -> int:
+        """The user's answer to every waiting proposal of this key. Accepted = each lead it was proposed
+        for gets the tag (and loses its `no_signal` row of that origin). Returns how many leads."""
+        rows = [r for r in self.tag_proposals() if r["key"] == key]
+        now = int(time.time())
+        for r in rows:
+            if accept:
+                self.con.execute("DELETE FROM lead_tags WHERE customer_id = ? AND origin = ? AND tag IN ('no_signal', ?)",
+                                 (r["customer_id"], r["origin"], key))
+                self.con.execute("INSERT INTO lead_tags (customer_id, tag, confidence, evidence_message_id, origin, note, created_at) "
+                                 "VALUES (?,?,?,?,?,'',?)", (r["customer_id"], key, r["confidence"], r["evidence_message_id"], r["origin"], now))
+            self.con.execute("UPDATE tag_proposals SET status = ?, decided_at = ? WHERE id = ?",
+                             ("accepted" if accept else "declined", now, r["id"]))
+        if rows:
+            self._wrote()
+        return len(rows)
+
     def add_event(self, customer_id, kind, origin, at, reason="") -> int:
         cur = self.con.execute("INSERT INTO lead_events (customer_id, kind, origin, at, reason) VALUES (?,?,?,?,?)",
                                (customer_id, kind, origin, int(at), reason))
@@ -476,7 +558,8 @@ class Ledger:
 
     def reset_simulated(self):
         """Clear simulated and typed rows and nothing else, so a run can be repeated (plan 1.6)."""
-        for table in ("timed_messages", "message_actions", "lead_events", "guardrail_hits", "bookings"):
+        for table in ("timed_messages", "message_actions", "lead_events", "guardrail_hits", "bookings", "lead_tags",
+                      "tag_proposals"):
             self.con.execute(f"DELETE FROM {table} WHERE origin IN ('simulated', 'typed')")
         self.con.execute("DELETE FROM lead_clock")
         self._wrote()

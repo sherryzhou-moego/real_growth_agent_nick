@@ -17,6 +17,7 @@ When you add a document: open it with one "Read this when ..." sentence under th
 | `docs/plan-review.md` | Read this when you want to know why the plan was rewritten on 2026-12-22 or whether an objection to it was already raised; it reviews an older version of the plan, so do not build from it. |
 | `docs/services-research.md` | Read this when you need the evidence behind Liberty Dog Spa's services, prices and what first-time customers book, or before you change `growth-agent-runtime/shops/liberty-dog-spa/services.yaml`. |
 | `docs/nick-data-inventory.md` | Read this when you need to know which Redshift tables and columns hold the shop's data, how many rows to expect, or what is still unconfirmed with engineering, for example before you add a snapshot query or read a `check` result. |
+| `docs/feature-list.md` | For the user only. AI sessions must not read it: it is not context for any task, and neither is its Chinese page `docs/feature-list.zh.html`. |
 | **`docs/handover/`: notes the build sessions left** | |
 | `docs/handover/main-session-handover.md` | Read this when you take over as the main session for this project: where the build stands, how the user wants the work run, and what is still open. |
 | `docs/handover/piece-1-handover.md` | Read this when you work on the snapshot, `check` or the lead monitor (piece 1), or need the data traps piece 1 found: consent columns, message codes, tables not to rely on. |
@@ -25,6 +26,7 @@ When you add a document: open it with one "Read this when ..." sentence under th
 | `docs/handover/piece-3b-handover.md` | Read this when you change how a draft is approved, edited, rejected or commented on, the server's write endpoints or the shop's memory file (piece 3b), or when you start piece 4 or piece 5. |
 | `docs/handover/piece-4-handover.md` | Read this when you change how open slots are computed, the backtest, local bookings, the double-booking guardrail or the Schedule page (piece 4), or when you start piece 7a, which books from a conversation. |
 | `docs/handover/piece-5-handover.md` | Read this when you change how the model writes a timed message, the API key setting, the outgoing check, what a model call receives or the model log (piece 5), or when you start any later piece that calls the model (6, 7a, 8). |
+| `docs/handover/piece-6-handover.md` | Read this when you change how the tag list is proposed, how leads are tagged, the tag rows in the ledger or the tags in the lead drawer (piece 6), or when you start piece 7a, which updates a lead's tags during a conversation. |
 | `docs/handover/lead-definition-finding.md` | Read this when you need the history of how "lead" and "booked" were defined and matched to the demo's numbers; the definitions in force are at the top of `growth-agent-runtime/core/leads.py`. |
 | `docs/handover/services-research-handover.md` | Read this when you need the short version of the services research (row filters, traps, key counts) without opening the full `growth-agent-runtime/docs/services-research.md`. |
 | **`knowledge/`: what the agent knows that is not about one shop** | |

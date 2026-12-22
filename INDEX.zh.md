@@ -19,6 +19,7 @@
 | `docs/plan-review.md` | 想知道计划为什么在 2026-12-22 重写，或某个对计划的异议是否已经有人提过时读；它评审的是计划的旧版本，不要照它来搭建。 |
 | `docs/services-research.md` | 需要 Liberty Dog Spa 的服务、价格和新客户首次预约内容背后的依据时读，或在修改 `growth-agent-runtime/shops/liberty-dog-spa/services.yaml` 之前读。 |
 | `docs/nick-data-inventory.md` | 需要知道这家店的数据在 Redshift 的哪些表和列里、应该有多少行、哪些还没和工程师确认时读，例如在新增一条快照查询或看 `check` 结果之前。 |
+| `docs/feature-list.md` | 只给用户看。AI 会话不得读取：它不是任何任务的上下文，它的中文页面 `docs/feature-list.zh.html` 也一样。 |
 | **`docs/handover/`：搭建会话留下的交接说明** | |
 | `docs/handover/main-session-handover.md` | 在以下情况阅读本文件：你接手做这个项目的主会话时。这里写了搭建进行到哪、用户希望怎么安排工作、还有哪些事没定。 |
 | `docs/handover/piece-1-handover.md` | 要改快照、`check` 或线索监控（第 1 块）时读，或需要第 1 块发现的数据陷阱时读：同意相关的列、消息代码、不能依赖的表。 |
@@ -27,6 +28,7 @@
 | `docs/handover/piece-3b-handover.md` | 在以下情况阅读本文件：你要修改草稿的批准、编辑、拒绝或评论方式，服务器的写入接口，或店铺的记忆文件（第 3b 块），或者你要开始做第 4 块或第 5 块。 |
 | `docs/handover/piece-4-handover.md` | 在以下情况阅读本文件：要改空档的算法、回测、本地预约、"不能重复预约"护栏或 Schedule 页（第 4 块），或者要开始第 7a 块（在对话里预约）。 |
 | `docs/handover/piece-5-handover.md` | 要改模型怎么写定时消息、API 密钥设置、外发检查、模型调用收到什么内容或模型日志（第 5 块）时读；开始后面任何一个要调用模型的块（6、7a、8）时也读。 |
+| `docs/handover/piece-6-handover.md` | 要改标签清单怎么生成、线索怎么打标签、账本里的标签行或线索抽屉里的标签（第 6 块）时读；开始第 7a 块（在对话过程中更新线索标签）时也读。 |
 | `docs/handover/lead-definition-finding.md` | 需要了解“线索”和“已预约”是怎么定义出来、怎么和演示页数字对上的这段经过时读；现行定义在 `growth-agent-runtime/core/leads.py` 的开头。 |
 | `docs/handover/services-research-handover.md` | 只需要服务调研的简短版（行过滤条件、陷阱、关键数量），不想打开完整的 `growth-agent-runtime/docs/services-research.md` 时读。 |
 | **`knowledge/`：agent 知道的、不属于某一家店的知识** | |

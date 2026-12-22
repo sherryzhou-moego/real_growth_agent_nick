@@ -122,7 +122,40 @@ def _add_write(sub):
     p.set_defaults(func=run)
 
 
-COMMANDS = [_add_snapshot, _add_check, _add_leads, _add_plan, _add_write, _add_slots, _add_serve]
+def _add_tags(sub):
+    p = sub.add_parser("tags", help="lead tags. No option: where things stand (counts). --propose: the model proposes a tag "
+                                    "list from 200 threads. --run: the model tags the leads. Local rows only")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--propose", action="store_true", help="read 200 sampled threads and write shops/<shop>/tags.yaml for you to edit")
+    g.add_argument("--approve", action="store_true", help="mark the tag list in tags.yaml as approved, so --run may use it")
+    g.add_argument("--run", action="store_true", help="tag every lead in the snapshot (leads only), one call per lead with messages")
+    g.add_argument("--review", action="store_true", help="write data/<shop>/tags-review.html: 30 tagged leads for you to check")
+    g.add_argument("--accept", metavar="KEY", help="accept a new tag the tagger proposed: it joins the list and its leads")
+    g.add_argument("--decline", metavar="KEY", help="decline a new tag the tagger proposed")
+    p.add_argument("--dry-run", action="store_true", help="with --propose or --run: build the requests and run the outgoing "
+                                                          "check; call nothing, write nothing")
+    p.add_argument("--again", action="store_true", help="--propose: replace an approved list. --run: tag leads that already have tags again")
+    p.add_argument("--limit", type=int, help="with --run: at most this many model calls")
+
+    def run(args):
+        from core import tags
+        shop = load_shop(args.shop)
+        if args.propose:
+            return tags.propose(shop, dry_run=args.dry_run, again=args.again)
+        if args.approve:
+            return tags.approve(shop)
+        if args.run:
+            return tags.run(shop, dry_run=args.dry_run, again=args.again, limit=args.limit)
+        if args.review:
+            return tags.review(shop)
+        if args.accept or args.decline:
+            return tags.decide(shop, args.accept or args.decline, accept=bool(args.accept))
+        return tags.status(shop)
+
+    p.set_defaults(func=run)
+
+
+COMMANDS = [_add_snapshot, _add_check, _add_leads, _add_plan, _add_write, _add_tags, _add_slots, _add_serve]
 
 
 def main(argv=None):

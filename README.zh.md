@@ -21,7 +21,7 @@
 
 它从外面用到的只有 `../tools/rsq.sh`，即只读的 Redshift 脚本，而且只有 `snapshot` 需要它。
 
-## 现在有什么（方案中的第 1、2a、2b、3a、3b、4、5 块）
+## 现在有什么（方案中的第 1、2a、2b、3a、3b、4、5、6 块）
 
 | 部分 | 作用 |
 |---|---|
@@ -42,13 +42,14 @@
 | 外发检查（5） | `core/outgoing.py`，写在代码里的护栏：每个请求发出前都会被检查，含电话号码、邮箱地址或主人姓名的请求会被拒绝，不会发出 |
 | 模型日志（5） | 每次调用、每个被拒的请求，都是账本里的一行（`model_calls`）：发了什么、回了什么，原样记录。页面在 Settings 下显示 |
 | `write`（5） | 和页面上的 "Write with the agent" 一样，只是在命令行里对所有等待中的草稿执行。`write --dry-run` 生成每个请求并跑外发检查，但不调用任何东西 |
+| `tags`（6） | 线索标签，分两步。`tags --propose`：模型读 200 个消息对话（从所有写过消息的客户里抽样），把一份标签清单写到 `shops/liberty-dog-spa/tags.yaml`（只有名称、说明和数量，从不引用消息原文），由你修改并批准（`tags --approve`）。`tags --run`：模型给快照里的每条线索打标签，而且只给线索打；有"人写的消息"的线索每条调用一次，其余线索不调用，直接记为 "no signal"。每个标签都带把握程度和它依据的那条消息。`tags --review` 把 30 条打过标签的线索写进一个本地文件，供你抽查。发给模型的消息都先清洗过：没有电话、邮箱和姓名。标签绝不涉及健康、钱、家庭、族裔或宗教：代码会丢掉这类标签。两步都要等 API 密钥；`--dry-run` 只显示会发什么，不调用任何东西 |
 | `slots`（4） | 从快照算出未来 14 天可预约的首次到店时间：员工在店铺营业时间内的可用时间，减去没有取消的已订服务和日历 block，再减去本地预约。按天和员工列出，然后打印回测：有多少真实的已订服务，开始时间落在算出来的可用时间内（及格线 95%；当前快照是 96.9%，所以空档标为 "verified"）。它什么都不写 |
 | 预约（4） | 一条预约是账本里的一行，标 `simulated` 或 `typed`，永远不是 `real`，也不往 MoeGo 写任何东西。**同一个时段不能订两次**：护栏拿每条预约去对算出来的空档，账本也拒绝时间重叠。现在的预约都是手动做的测试（Schedule 页，或 `slots --book`）；后面的块里 agent 会在对话中预约 |
 | `serve` | 页面的本地服务器，只在 127.0.0.1 上。它重建 `leads.json`，跑一次 `plan`，写出 `data/liberty-dog-spa/state.json`，然后提供 `web/` 和页面数据。它接受的写入请求只有四个审批操作、两个预约操作（订一个测试、取消）、保存/测试/移除 API 密钥，以及"写这条草稿"，而且只接受它自己的页面发来的。不向任何客户发送任何东西 |
 | 页面 | `web/index.html`：本地页面，复制自 Nick 的 demo `01-main`。只在本地，永不发布。它显示 agent 跟进的真实线索、它们的状态和数量，以及数据的日期。改了什么见 `web/live-agent-notes.md` |
-| 测试 | 186 个测试：只允许 SELECT、公司范围、线索定义、页面数据（`state.json`）、本地服务器、每一条护栏（放行和拦截两个方向）、账本、plan、每个审批操作和接口连同它们的拒绝情况，空档、回测、预约和"不能重复预约"护栏，以及外发检查、API 密钥文件、用替身代替模型的写草稿流程 |
+| 测试 | 206 个测试：只允许 SELECT、公司范围、线索定义、页面数据（`state.json`）、本地服务器、每一条护栏（放行和拦截两个方向）、账本、plan、每个审批操作和接口连同它们的拒绝情况，空档、回测、预约和"不能重复预约"护栏，外发检查、API 密钥文件、用替身代替模型的写草稿流程，以及标签清单、打标签和页面数据里的标签 |
 
-只有在你保存了密钥、并且要求写草稿或点了 Test 时，才会调用模型；测试从不调用模型。没有任何东西会自动从 Redshift 拉数据：想看更新的数据，就再手动运行一次 `snapshot`。
+只有在你保存了密钥、并且要求写草稿、点了 Test，或运行 `tags --propose`、`tags --run` 时，才会调用模型；测试从不调用模型。没有任何东西会自动从 Redshift 拉数据：想看更新的数据，就再手动运行一次 `snapshot`。
 
 ## 怎么运行
 
@@ -61,6 +62,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # 只需第
 .venv/bin/python -m runtime leads --monitor
 .venv/bin/python -m runtime plan
 .venv/bin/python -m runtime write --dry-run
+.venv/bin/python -m runtime tags
 .venv/bin/python -m runtime slots --days 14
 .venv/bin/python -m runtime serve
 .venv/bin/python -m unittest discover -s tests
@@ -102,6 +104,16 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # 只需第
 4. Settings 下的 "Show what went to the model" 列出每一次调用：请求和回答。
 
 如果 Agent 写不了某条草稿（没有密钥、API 拒绝、外发检查发现了电话、邮箱或姓名），草稿保留原来的文字，原因会显示在这条草稿上。
+
+线索标签（第 6 块），保存密钥之后，在 `growth-agent-runtime/` 下运行：
+
+1. `.venv/bin/python -m runtime tags --propose`：5 次模型调用。它打印建议的标签和数量，并写出 `shops/liberty-dog-spa/tags.yaml`。
+2. 打开这个文件。可以改标签名或说明、删掉一个标签、加一个标签。然后运行 `.venv/bin/python -m runtime tags --approve`。
+3. `.venv/bin/python -m runtime tags --run`：有消息的线索每条调用一次（当前快照是 242 条；其余 339 条线索不调用，直接记为 "no signal"）。`--limit 20` 先打 20 条；以后再运行，它会从停下的地方接着做。
+4. `.venv/bin/python -m runtime tags --review`，然后用浏览器打开 `data/liberty-dog-spa/tags-review.html`：30 条线索，每条都有它的标签、每个标签依据的消息，以及人写的消息。给每条勾选"对"、"错"或"漏"。在依赖这些标签之前先做这一步。
+5. 页面里，线索的抽屉显示 "Lead tags"：每个标签带把握程度和来源；点一下可以看到它依据的消息。还没打过标签的线索会写明。
+
+不带任何选项的 `.venv/bin/python -m runtime tags` 打印当前进度，只有数量。如果打标签时模型提出了清单里没有的标签，它会列在那里，只有运行 `tags --accept KEY` 之后才生效。
 
 批准草稿：
 

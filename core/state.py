@@ -153,7 +153,7 @@ def schedule_state(schedule, bookings, briefs, clock_time) -> dict:
 
 
 def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, content=None, actions=None, memory=None,
-                schedule=None, bookings=None) -> dict:
+                schedule=None, bookings=None, tags=None, tag_labels=None, tag_summary=None) -> dict:
     """monitor = the dict in leads.json; con = the snapshot (read-only).
 
     plan = core.planner.evaluate(...) and content = the shop content it used; without them the
@@ -161,6 +161,7 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
     actions = Ledger.actions(): what the user did with each message. memory = core.memory.load(shop).
     schedule = core.slots.page_view(...) and bookings = Ledger.bookings(): the Schedule page (piece 4).
     """
+    from core import tags as shop_tags
     by_message = {}
     for a in actions or ():
         by_message.setdefault(a["message_id"], []).append(a)
@@ -287,6 +288,9 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             "got_recovery_text": x["got_recovery_text"],
             "abandon_step": x["abandon_step"],
             "abandon_label": ABANDON_LABELS.get(x["abandon_step"], x["abandon_step"]),
+            # Piece 6: the lead's tags, each with its origin, confidence and the message behind it (masked).
+            # None = this lead has not been tagged yet.
+            "tags": (shop_tags.page_tags(con, tags[cid], tag_labels or {}, tz) if tags and cid in tags else None),
             "events": events,
         })
 
@@ -336,6 +340,9 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             "median_hours_to_first_staff_text": w["median_hours_to_first_staff_text"],
         },
         "leads": leads,
+        # Piece 6: where tagging stands, counts only (every lead in the snapshot, not only the task's).
+        "tags": tag_summary or {"list_size": 0, "list_approved": False, "leads_tagged": 0, "leads_no_signal": 0,
+                                "per_tag": {}, "proposals": []},
         # The approval queue: every draft, oldest send time first. One with `awaiting_rewrite` is not
         # waiting for the user any more: it waits for a rewrite.
         "queue": queue,
@@ -392,15 +399,19 @@ def write_state(shop: Shop, rebuild_leads=True) -> dict:
         from core import leads
         leads.monitor(shop, quiet=True)
     monitor = json.loads(leads_path(shop).read_text())
-    from core import content as shop_content, ledger, memory, planner, slots
+    from core import content as shop_content, ledger, memory, planner, slots, tags as shop_tags
     content = shop_content.load(shop)
     led = ledger.open_ledger(shop, monitor["as_of_utc"])
     con = sqlite3.connect(f"file:{shop.snapshot_path}?mode=ro", uri=True)
     try:
         plan = planner.evaluate(monitor, led, content, ZoneInfo(shop.timezone))
         schedule = slots.page_view(shop, con, monitor["as_of_utc"], led.bookings(statuses=["booked"]))
+        tag_list = shop_tags.load_list(shop)
+        tag_summary = shop_tags.summary(led, tag_list["tags"] if tag_list else [])
+        tag_summary["list_approved"] = bool(tag_list and tag_list["approved"])
         state = build_state(shop, monitor, con, plan=plan, content=content, actions=led.actions(), memory=memory.load(shop),
-                            schedule=schedule, bookings=led.bookings())
+                            schedule=schedule, bookings=led.bookings(), tags=led.tags(), tag_labels=shop_tags.labels(shop),
+                            tag_summary=tag_summary)
     finally:
         con.close()
         led.close()

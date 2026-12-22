@@ -37,6 +37,7 @@ From this folder, with the virtual environment (`python3 -m venv .venv && .venv/
 .venv/bin/python -m runtime leads --monitor     # lead funnel and open leads by state; writes data/<shop>/leads.json
 .venv/bin/python -m runtime plan                # queue one draft per due lead and print counts; --dry-run writes nothing
 .venv/bin/python -m runtime write               # the model writes the waiting drafts (needs the key saved in the page); --dry-run calls nothing
+.venv/bin/python -m runtime tags                # lead tags, counts only. --propose: tag list from 200 threads; --approve; --run: tag the leads; --review: 30 to check (--dry-run calls nothing)
 .venv/bin/python -m runtime slots --days 14     # open first-visit times and the backtest, from the snapshot (--service KEY; --book, --cancel: local test bookings)
 .venv/bin/python -m runtime serve               # the page on http://127.0.0.1:8775/ (runs plan first; --port N, --no-rebuild)
 .venv/bin/python -m unittest discover -s tests  # tests; they never touch Redshift or a model (the model client is a stub)
@@ -71,12 +72,13 @@ core/         code
   knowledge.py  which knowledge entries a model call loads, rules part only
   tools.py      the read tools of plan 1.5 as code: lead card as a token, open slots, shop rules, memory
   writer.py     `write`: the model writes or rewrites a waiting draft; checks the answer; logs every call
+  tags.py       `tags`: the tag list from sampled threads, tagging of leads, the review file; drops sensitive tags
   state.py      builds state.json, what the page reads
   serve.py      the local server
 tests/        unit tests; the Redshift runner is stubbed
-shops/<shop>/ content, not code: shop.yaml, rules.yaml, services.yaml, playbooks/, memory/
+shops/<shop>/ content, not code: shop.yaml, rules.yaml, services.yaml, tags.yaml (the tag list, once proposed), playbooks/, memory/
 web/          the local page (index.html) and web/live-agent-notes.md
-data/<shop>/  real data, local only: snapshot.sqlite, state.sqlite, leads.json, state.json, api-key (the user's key)
+data/<shop>/  real data, local only: snapshot.sqlite, state.sqlite, leads.json, state.json, api-key (the user's key), tags-review.html
 ```
 
 ## Working rules
