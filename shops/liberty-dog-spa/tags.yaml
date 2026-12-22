@@ -4,97 +4,142 @@
 # other sensitive trait: code drops such a tag whatever this file says.
 # `threads` = in how many of the threads read the model saw the tag. `approved: true` (or
 # `python -m runtime tags --approve`) lets `tags --run` use the list.
+# `statuses`: one status per customer, apart from the tags. The five keys are fixed by code; the label and
+# the description are yours. A complaint is a separate yes or no beside the status, not a status.
+# Per tag: `needs` = what the tagger must add: none, times (days and part of the day) or note (one short
+# phrase). `action` = one sentence telling the agent what to do for a lead with this tag; a tag with no
+# action is a description only. `rule` = optional, one of hand_off, confirm_stop, no_nudge, prefer_slots:
+# code enforces it. Actions and rules are not used yet: they start with build piece T3.
 approved: true
 proposed_on: '2026-12-22'
 threads_read: 200
-tags:
-- key: status_satisfied
+statuses:
+- key: satisfied
   label: 'Status: satisfied'
   description: Status, pick one only. The customer's latest messages are happy or thankful, or gladly share things about their
     dog.
-- key: status_neutral
+- key: neutral
   label: 'Status: neutral'
   description: Status, pick one only. The customer's latest messages just handle business, with no clear feeling either way.
-- key: status_confused
+- key: confused
   label: 'Status: confused'
   description: Status, pick one only. The customer is unsure or does not understand something and shows no displeasure.
-- key: status_unhappy
+- key: unhappy
   label: 'Status: unhappy'
   description: Status, pick one only. The customer voices displeasure or says they will not return, in a restrained tone.
     Outranks confused.
-- key: status_angry
+- key: angry
   label: 'Status: angry'
   description: Status, pick one only. The customer is displeased in a heated tone, such as accusations, insults, shouting
     or threats of a bad review.
+tags:
 - key: praises_service
   label: Praises the service
   description: Applies when the customer compliments the service or the result, beyond a rating score.
   threads: 2
+  needs: none
 - key: praises_groomer
   label: Praises a groomer
   description: Applies when the customer compliments a particular groomer.
+  needs: none
+  action: Offer that groomer's open times first, as for a customer who asks for one groomer.
 - key: complained_before
   label: Complained before
   description: Applies when the customer has raised a problem and asked the shop to deal with it, such as a refund, a redo
     or an explanation.
   threads: 4
+  needs: none
+  action: Treat the lead as having an open complaint. It goes straight to the owner; send nothing.
+  rule: hand_off
 - key: asked_not_to_contact
   label: Asked not to contact
   description: Applies when the customer has asked to stop receiving messages, including misspelled stop requests, so no follow-up
     should be sent.
   threads: 18
+  needs: none
+  action: Send nothing until the owner has confirmed; then the lead is suppressed or released.
+  rule: confirm_stop
 - key: replies_fast
   label: Replies fast
   description: Applies when the customer usually answers a personal message from staff within about half an hour.
   threads: 30
+  needs: none
 - key: limited_times
   label: Limited times
   description: Applies when the customer can only, or strongly prefers to, come on certain days or times of the week.
   threads: 14
+  needs: times
+  action: Offer only times that fit. If none is open in the next 14 days, say so and offer the nearest.
+  rule: prefer_slots
 - key: open_to_short_notice
   label: Open to short notice
   description: Applies when the customer asks for or accepts a same-day, last-minute or very soon appointment.
   threads: 11
+  needs: none
+  action: Offer the earliest open times first, today and tomorrow included.
 - key: special_requests
   label: Special requests
   description: Applies when the customer has a specific requirement for how the groom is done or the dog is handled, such
     as not shaving.
   threads: 3
+  needs: note
+  action: Acknowledge the request and put it in the booking note. If the catalog cannot answer it, hand off.
 - key: states_services_wanted
   label: States services wanted
   description: Applies when the customer names or talks through which grooming services or add-ons they want.
   threads: 9
+  needs: note
+  action: Do not ask again which service. Confirm it and go on to the weight or the times.
 - key: asks_about_price
   label: Asks about price
   description: Applies when the customer asks how much a grooming service costs or questions a quoted price.
+  needs: none
+  action: Say the price in the follow-up, as "from $X", when the weight and the service are known. Otherwise ask the weight
+    in the same message and give no number.
 - key: asks_for_one_groomer
   label: Asks for one groomer
   description: Applies when the customer requests a particular groomer or plans visits around that groomer's schedule.
   threads: 7
+  needs: none
+  action: Offer that groomer's open times first. If there are none, say so and offer the next.
 - key: books_multiple_dogs
   label: Books multiple dogs
   description: Applies when the customer books, changes or brings in more than one dog for grooming.
   threads: 12
+  needs: none
+  action: Ask about each dog. Say early that a person at the shop confirms multi-dog visits and prices, then hand off.
 - key: changes_bookings
   label: Cancels or reschedules
   description: Applies when the customer cancels or moves a booked visit, including on very short notice.
   threads: 46
+  needs: none
 - key: not_booking_now
   label: Not booking now
   description: Applies when the customer turns down or puts off an invitation to book without asking for messages to stop.
   threads: 5
+  needs: none
+  action: No nudges. One check-in at the last step only.
+  rule: no_nudge
 - key: books_by_text
   label: Books by text
   description: Applies when the customer looks for or arranges a grooming appointment through text messages.
   threads: 5
+  needs: none
+  action: Keep the conversation in text and propose times in the message.
 - key: books_by_phone
   label: Books by phone
   description: Applies when the messages show the customer calls or leaves a voicemail to look for or arrange a grooming appointment.
+  needs: none
+  action: The hand-off brief asks the shop to call. No call is drafted without consent.
 - key: books_online
   label: Prefers booking online
   description: Applies when the customer says they will use the website to find or book a time.
   threads: 2
+  needs: none
+  action: Send the booking link instead of proposing times.
 - key: open_to_phone_calls
   label: Open to phone calls
   description: Applies when the customer invites the shop to call to sort out questions or bookings.
   threads: 2
+  needs: none
+  action: When a question cannot be settled in text, offer a call from the shop and hand off.

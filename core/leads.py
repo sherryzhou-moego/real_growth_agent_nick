@@ -440,9 +440,14 @@ AGE_STEPS = (("1 hour", 3600), ("1 day", 86400), ("3 days", 3 * 86400), ("7 days
              ("30 days", 30 * 86400))
 
 
-def signals(data) -> dict:
+def signals(data, tagged=None) -> dict:
     """Booking rates per signal over the leads a follow-up can still move (not booked after one hour).
-    A signal counts only if it happened before the lead booked. Code only: nothing here reads a message."""
+    A signal counts only if it happened before the lead booked. Code only: nothing here reads a message.
+
+    tagged (piece T2; `core.tags.signal_times`): {"labels": {tag key: label}, "statuses": [keys],
+    "leads": {customer id: {"tags": {key: time of the message behind it}, "status": (key, time)}}}. With it
+    the table gains the rows of change plan 9.2: a tag or a status counts only when the message behind it
+    is older than the booking. Those rows come from the tagger, a model; every other row is code only."""
     leads = data["leads"]
     as_of = int(_utc(data["as_of_utc"]).timestamp())
     base = [x for x in leads if followable(x)]
@@ -477,7 +482,21 @@ def signals(data) -> dict:
     replied_then_booked = [x for x in base if _is_booked(x) and wrote(x)]
     soon = sum(x["booked_at"] - wrote(x)[-1] <= 3 * 86400 for x in replied_then_booked)
 
+    tag_signals = []
+    if tagged:
+        of = lambda x: tagged["leads"].get(x["customer_id"]) or {}
+        has = lambda x, key: key in (of(x).get("tags") or {}) and bool(_before_booking(x, [of(x)["tags"][key]]))
+        mood = lambda x: (of(x)["status"][0] if of(x).get("status") and _before_booking(x, [of(x)["status"][1]]) else "unknown")
+        rows = [row(label, [x for x in base if has(x, key)]) for key, label in tagged["labels"].items()]
+        tag_signals = [
+            {"signal": "A tag, read from a message older than the booking", "note": "from the tagger, a model; not code",
+             "rows": [r for r in rows if r["leads"]]},
+            {"signal": "Status before booking", "note": "from the tagger; unknown = the customer had written nothing by then",
+             "rows": [r for r in (row(k, [x for x in base if mood(x) == k]) for k in list(tagged["statuses"]) + ["unknown"]) if r["leads"]]},
+        ]
+
     return {
+        "tag_signals": tag_signals,
         "shop": data["shop"], "as_of_utc": data["as_of_utc"],
         "all": _counts(leads), "base": _counts(base),
         "time_to_booking": [{"group": name, "leads": delay[name]} for name in [n for n, _ in BOOKING_DELAYS] + ["after 30 days", "never"]],
@@ -522,8 +541,8 @@ def signals(data) -> dict:
                 ("yes", lambda x: bool(_before_booking(x, x["call_at"]))),))},
         ],
         "booked_within_3_days_of_a_customer_message": {"booked_after_writing": len(replied_then_booked), "within_3_days": soon},
-        "needs_tags": ["asked about price", "asked about a time, or limited times", "said which service", "attitude (status)",
-                       "several dogs wanting service"],
+        "needs_tags": [] if tagged else ["asked about price", "asked about a time, or limited times", "said which service",
+                                         "attitude (status)", "several dogs wanting service"],
     }
 
 
@@ -550,7 +569,16 @@ def _print_signals(s):
     w = s["booked_within_3_days_of_a_customer_message"]
     print(f"\nOf the {w['booked_after_writing']} leads that wrote and then booked, {w['within_3_days']} booked within 3 days "
           f"of their last message. Too few to settle anything.")
-    print("Not in this table yet, because they need the tags of piece T2: " + "; ".join(s["needs_tags"]) + ".")
+    if s["tag_signals"]:
+        print("\nFrom the lead tags and statuses (a model read the messages; local rows). A tag or a status counts only when "
+              "the message behind it is older than the booking.\nFew of these leads wrote before booking, so every group is "
+              "small: the counts settle nothing.")
+        for sig in s["tag_signals"]:
+            print(sig["signal"] + (f"   ({sig['note']})" if sig.get("note") else ""))
+            for r in sig["rows"]:
+                print(line(r))
+    if s["needs_tags"]:
+        print("Not in this table yet, because the leads have not been tagged (`tags --run`): " + "; ".join(s["needs_tags"]) + ".")
     print("Not measurable from the snapshot: how fast the first contact was (the shop almost never texted within an hour), "
           "and no uplift from follow-up can be read from this history.")
 
@@ -610,5 +638,6 @@ def monitor(shop: Shop, show_all=False, quiet=False, by_source=False):
 
 def print_signals(shop: Shop):
     """`leads --signals`: the history table. Reads the snapshot, writes nothing."""
-    _print_signals(signals(build(shop)))
+    from core import tags      # here, not at the top: core.tags imports this module
+    _print_signals(signals(build(shop), tagged=tags.signal_times(shop)))
     return 0

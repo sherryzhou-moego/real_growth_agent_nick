@@ -26,6 +26,8 @@ Bound to 127.0.0.1 and nothing else. It serves the files in web/ and these endpo
     POST /api/leads/<id>/advance        the lead moves on its own clock: an approved message reaches the simulated
                                         customer and the conversation runs. Body: {}. These three reach a model
                                         and answer when the turn is over; the page follows through /api/state
+    POST /api/leads/<id>/clear-status   piece T2 (core/tags.py): the user clears that lead's status and complaint flag.
+                                        Body: {}. A local row; no model is reached
 
 A write is answered only when all of these hold (`_write_ok`):
   - the Host header is this server's own address (the same check as every GET);
@@ -44,7 +46,7 @@ import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from core import apikey, approval, bookings, chat, model, writer
+from core import apikey, approval, bookings, chat, model, tags, writer
 from core.shop import ROOT, Shop
 from core.state import state_path, write_state
 
@@ -58,7 +60,7 @@ _MESSAGE_WRITE = re.compile(r"^/api/messages/([1-9]\d{0,11})/write$")
 _KEY = "/api/key"
 _BOOKINGS = "/api/bookings"
 _BOOKING_CANCEL = re.compile(r"^/api/bookings/([1-9]\d{0,11})/cancel$")
-_LEAD_CHAT = re.compile(r"^/api/leads/c([1-9]\d{0,15})/(say|hand-back|advance)$")      # piece 7b; the id is a lead's id from the page
+_LEAD_CHAT = re.compile(r"^/api/leads/c([1-9]\d{0,15})/(say|hand-back|advance|clear-status)$")      # piece 7b; the id is a lead's id from the page
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -203,6 +205,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(200, chat.say(self.shop, customer_id, body["text"]))
             if body != {}:
                 return self._refuse(400, "bad_fields", "This takes no fields")
+            if action == "clear-status":       # piece T2: the user's own action on a local row; no model, nobody contacted
+                return self._json(200, tags.clear_status(self.shop, customer_id))
             return self._json(200, (chat.hand_back if action == "hand-back" else chat.advance)(self.shop, customer_id))
         except chat.Refused as err:
             return self._refuse(err.status, err.why, err.message, err.detail)

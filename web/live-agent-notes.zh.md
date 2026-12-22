@@ -185,6 +185,21 @@ Schedule 标签现在是预约状态页。它的数据是 `state.json` → `sche
 
 线索抽屉里“标签背后的消息”现在显示清洗后的文本（`core/textclean.py`）；页面代码没有为此改动。
 
+## T2（2026 年 12 月 22 日）：标签上的具体内容，以及状态一行
+
+在 `index.html` 里搜 `piece T2`（2 处标记）和 `liveStatusHtml`。细节见 `../docs/handover/piece-t2-handover.md`。没有新的 CSS：这几行沿用第 6 块的 `lt-` 类。
+
+| 内容 | 做法 |
+|---|---|
+| 标签上的具体内容 | `liveTagsHtml(l)`：带具体内容的标签显示为 "Limited times: Sat, morning" 或 "Special requests: no shaving"（`tag.specifics`，由服务器拼好）。需要具体内容却没有的标签，在可信度旁边显示 "specifics missing"（`tag.specifics_missing`）。点一下仍然展开标签背后的那条消息 |
+| 数据：标签 | `state.json` → `leads[].tags[]` 新增 `days`（`mon` 到 `sun` 的列表）、`part_of_day`、`detail`、`needs`、`specifics`、`specifics_missing`。服务器会给 `detail` 和 `specifics` 打码；页面再用 `esc()` 处理 |
+| 状态一行 | `liveStatusHtml(l)`，由 `liveTagsHtml` 画在 "Lead tags" 上面。一个状态小标签（满意绿色、中性灰色、困惑蓝灰色、不满琥珀色、生气红色），有投诉标记时再加一个红色的 "Open complaint"，后面是 "since <日期> · <来源>"。展开后：状态背后的那条消息、投诉是模型读出来的还是关键词扫描发现的，以及 "Clear status" 按钮 |
+| 数据：状态 | `state.json` → `leads[].status`：`null` 表示未知（显示 "Unknown · the customer has written nothing"，或 "not tagged yet"）；否则是 `{ key, label, origin, open_complaint, complaint_source, since_local, set_local, cleared, cleared_local, evidence }`，其中 `evidence` 是 `{ text, from, at_local }` 或 `null`。名称来自 `tags.yaml`（`statuses`）；因为这一行已经叫 "Status"，页面会去掉名称开头的 "Status: " |
+| 清除 | 按钮带 `data-lcdo="clear-status:<线索 id>"`，所以沿用已有的对话处理函数，发 `POST /api/leads/<id>/clear-status`，内容是 `{}`（`liveChatPost`）。只改本地的一行；不调用模型，不联系任何人。之后这一行显示 "Cleared by you on <日期> · it was <状态>"；客户发来下一条消息时会重新设置状态，用同样的消息再跑一次 `tags --run --again` 则不会 |
+| 数量 | `state.json` 顶层的 `tags` 新增 `statuses`、`open_complaints`、`statuses_cleared`、`specifics`、`tags_without_action`、`tags_with_rule`。页面还没有显示 |
+
+页面上没有的：手动设置或改正状态（第 8 块之后）、状态的历史、标签的动作和规则（T3 才用到）、编辑 `tags.yaml`。
+
 ## 预览
 
 在 `growth-agent-runtime/` 下运行 `python -m runtime serve`，然后打开 `http://127.0.0.1:8775/`。改代码之前启动的 `serve` 仍在跑旧代码（页面是从磁盘读的，服务器不是）：要重启它。在 Claude Code 里：`../../.claude/launch.json` 的 `growth-agent-web` 运行的是同一条命令。

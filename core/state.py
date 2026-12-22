@@ -161,7 +161,7 @@ def schedule_state(schedule, bookings, briefs, clock_time) -> dict:
 
 def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, content=None, actions=None, memory=None,
                 schedule=None, bookings=None, tags=None, tag_labels=None, tag_summary=None, talks=None, chats=None,
-                groomers=None) -> dict:
+                groomers=None, tag_needs=None, statuses=None, status_labels=None) -> dict:
     """monitor = the dict in leads.json; con = the snapshot (read-only).
 
     plan = core.planner.evaluate(...) and content = the shop content it used; without them the
@@ -320,7 +320,12 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             "abandon_label": ABANDON_LABELS.get(x["abandon_step"], x["abandon_step"]),
             # Piece 6: the lead's tags, each with its origin, confidence and the message behind it (masked).
             # None = this lead has not been tagged yet.
-            "tags": (shop_tags.page_tags(con, tags[cid], tag_labels or {}, tz) if tags and cid in tags else None),
+            # Piece T2: each tag also carries its specifics (days, part_of_day, detail, `specifics` in words,
+            # `specifics_missing`).
+            "tags": (shop_tags.page_tags(con, tags[cid], tag_labels or {}, tz, tag_needs) if tags and cid in tags else None),
+            # Piece T2: the customer's one status, apart from the tags: {key, label, origin, open_complaint,
+            # since_local, cleared, evidence}. None = unknown (the customer wrote nothing, or not tagged yet).
+            "status": shop_tags.page_status(con, (statuses or {}).get(cid), status_labels or {}, tz, (chats or {}).get(cid, ())),
             "events": events,
             "talk": talk,
             "chat": said,
@@ -456,7 +461,8 @@ def write_state(shop: Shop, rebuild_leads=True) -> dict:
         state = build_state(shop, monitor, con, plan=plan, content=content, actions=led.actions(), memory=memory.load(shop),
                             schedule=schedule, bookings=led.bookings(), tags=led.tags(), tag_labels=shop_tags.labels(shop),
                             tag_summary=tag_summary, talks={t["customer_id"]: t for t in led.talks()}, chats=chats,
-                            groomers=groomers)
+                            groomers=groomers, tag_needs=shop_tags.needs_of(tag_list["tags"] if tag_list else []),
+                            statuses=led.statuses(), status_labels=shop_tags.status_labels(shop))
     finally:
         con.close()
         led.close()

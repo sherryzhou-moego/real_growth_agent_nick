@@ -27,6 +27,19 @@ prompt and is also code: `sensitive` drops such a tag from a proposed list, from
 and from a list read from the file. Rules files and the model cannot switch it off.
 
 Tags are local rows in the ledger (`lead_tags`), origin `real`: nothing is written to MoeGo.
+
+Piece T2 (docs/tag-change-plan.md, changes A, B and the file format of G):
+  specifics  a tag the list marks `needs: times` comes with days and a part of the day; one marked
+             `needs: note` comes with `detail`, one short phrase in the model's words. `clean_detail` drops a
+             detail that holds a phone, an email, a known name, a placeholder or a sensitive word; the tag
+             stays, marked "specifics missing".
+  status     the same answer carries one status for the customer (satisfied, neutral, confused, unhappy,
+             angry) and the open-complaint flag. Code adds a complaint when a customer message holds a
+             complaint word (`guardrails.mentions_complaint`); it never removes one. A lead whose customer
+             wrote nothing has no status row: unknown. Rows: `lead_status` in the ledger.
+  tags.yaml  each tag may carry `needs`, `action` (one sentence for the model, used from piece T3) and
+             `rule` (one of RULES, enforced by code from piece T3); the five statuses have their own
+             section `statuses:` and are not tags.
 """
 import html
 import json
@@ -39,7 +52,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from core import apikey, approval, ledger, memory, model, outgoing, textclean, tools
+from core import apikey, approval, guardrails, ledger, memory, model, outgoing, textclean, tools
 from core.shop import Shop
 
 CALL_LIST, CALL_TAG = "tag_list", "tagger"
@@ -58,6 +71,25 @@ REVIEW_LEADS = 30           # plan 1.9, "Check"
 FILE_NAME = "tags.yaml"
 REVIEW_NAME = "tags-review.html"
 _KEY = re.compile(r"[a-z][a-z0-9_]{1,39}$")
+# Piece T2. What a tag on the list may ask for, and the fixed names a tag's `rule` may be (change G: the
+# user picks one, and cannot invent one; code enforces them from piece T3).
+NEEDS = ("none", "times", "note")
+RULES = ("hand_off", "confirm_stop", "no_nudge", "prefer_slots")
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+PARTS = ("morning", "afternoon", "evening", "any")
+MAX_DETAIL = 80             # characters of a tag's `detail`
+MAX_ACTION = 300
+STATUSES = ledger.LEAD_STATUSES
+UNKNOWN = "unknown"         # no status row: the customer wrote nothing
+# Used when tags.yaml has no `statuses:` entry for a status. The shop's own wording is in the file.
+STATUS_DEFAULTS = {
+    "satisfied": ("Status: satisfied", "The customer's latest messages are happy or thankful."),
+    "neutral": ("Status: neutral", "The customer's latest messages just handle business, with no clear feeling either way."),
+    "confused": ("Status: confused", "The customer is unsure or does not understand something and shows no displeasure."),
+    "unhappy": ("Status: unhappy", "The customer voices displeasure in a restrained tone. Outranks confused."),
+    "angry": ("Status: angry", "The customer is displeased in a heated tone."),
+}
+_DIGITS = re.compile(r"\d(?:[\s().-]{0,2}\d){6,}")       # seven digits or more: reads as a phone number
 # Stems of words a tag may not be about (plan 1.9, "What is never a tag"). Checked on the key, the
 # label and the description of anything a model proposes, and on key and label of the file's list.
 _SENSITIVE = re.compile(
@@ -118,6 +150,20 @@ Rules:
 - If the messages clearly show a behaviour the list has no tag for, you may propose one new tag in `new_tags`
   (label, one-sentence description, the message id, a confidence). It will not apply until the owner accepts it.
   Otherwise leave `new_tags` empty.
+- Specifics. Some tags on the list are marked [needs times] or [needs a note].
+  [needs times]: give `days`, every day of the week the customer can come (leave it empty when any day fits), and
+  `part_of_day`: morning, afternoon, evening, or any. Give the standing preference only; leave out one-off dates
+  such as "not this week".
+  [needs a note]: give `detail`, one short phrase of at most """ + str(MAX_DETAIL) + """ characters in your own words that says what
+  exactly, for example "no shaving" or "full groom with nail trim". Say "the dog" and "the owner": never a name,
+  a placeholder, a phone number or an email, and nothing about health, money or family.
+  For every other tag leave `days` empty and `part_of_day` and `detail` as "".
+- Status. Apart from the tags, pick exactly one `status` for the customer from the list of statuses below. Read
+  it from the customer's own messages only, the latest ones counting most; a message from the shop says nothing
+  about it. If the customer wrote nothing, answer neutral. `status_evidence` is the id of the customer message
+  that shows the status best.
+- `open_complaint` is true only when the customer raised a problem and asked the shop to deal with it: a refund,
+  a redo, an explanation. The tone does not matter: a calm complaint is still a complaint.
 
 The tag list:
 """
@@ -150,16 +196,23 @@ def tag_schema(keys) -> dict:
                 "type": "object",
                 "properties": {"tag": {"type": "string", "enum": list(keys)},
                                "confidence": {"type": "string", "enum": list(CONFIDENCES)},
-                               "evidence": {"type": "string"}},
-                "required": ["tag", "confidence", "evidence"], "additionalProperties": False}},
+                               "evidence": {"type": "string"},
+                               "days": {"type": "array", "items": {"type": "string", "enum": list(DAYS)}},
+                               "part_of_day": {"type": "string", "enum": list(PARTS) + [""]},
+                               "detail": {"type": "string"}},
+                "required": ["tag", "confidence", "evidence", "days", "part_of_day", "detail"], "additionalProperties": False}},
             "new_tags": {"type": "array", "items": {
                 "type": "object",
                 "properties": {"label": {"type": "string"}, "description": {"type": "string"},
                                "confidence": {"type": "string", "enum": list(CONFIDENCES)},
                                "evidence": {"type": "string"}},
                 "required": ["label", "description", "confidence", "evidence"], "additionalProperties": False}},
+            # Piece T2, change B: one required field with a fixed set of values, so exactly one status comes back.
+            "status": {"type": "string", "enum": list(STATUSES)},
+            "status_evidence": {"type": "string"},
+            "open_complaint": {"type": "boolean"},
         },
-        "required": ["tags", "new_tags"], "additionalProperties": False,
+        "required": ["tags", "new_tags", "status", "status_evidence", "open_complaint"], "additionalProperties": False,
     }
 
 
@@ -195,8 +248,26 @@ def clean_tag(raw, check_description=True):
     return {"key": key, "label": label, "description": description}
 
 
+def _words(value, limit) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def clean_statuses(raw) -> list:
+    """The five statuses, always all five and in their fixed order: the file's label and description where
+    it gives them, else the defaults. The set of statuses is code; the wording is the shop's."""
+    given = {str(s.get("key") or ""): s for s in (raw or []) if isinstance(s, dict)}
+    out = []
+    for key in STATUSES:
+        s = given.get(key) or {}
+        out.append({"key": key, "label": _words(s.get("label"), MAX_LABEL) or STATUS_DEFAULTS[key][0],
+                    "description": _words(s.get("description"), MAX_DESCRIPTION) or STATUS_DEFAULTS[key][1]})
+    return out
+
+
 def load_list(shop: Shop):
-    """The shop's tag list: {"approved", "tags": [...], "dropped": n, ...}; None when there is no file."""
+    """The shop's tag list: {"approved", "tags": [...], "statuses": [...], "dropped": n, ...}; None when there
+    is no file. Every tag has `needs` (none, times or note), `action` (may be empty: a description only) and
+    `rule` (one of RULES or empty; a name that is not on the list is ignored)."""
     path = list_path(shop)
     if not path.is_file():
         return None
@@ -210,21 +281,44 @@ def load_list(shop: Shop):
         seen.add(tag["key"])
         if isinstance(raw.get("threads"), int):
             tag["threads"] = raw["threads"]
+        tag["needs"] = raw.get("needs") if raw.get("needs") in NEEDS else "none"
+        tag["action"] = _words(raw.get("action"), MAX_ACTION)
+        tag["rule"] = raw.get("rule") if raw.get("rule") in RULES else ""
         tags.append(tag)
     return {"approved": data.get("approved") is True, "tags": tags, "dropped": dropped,
+            "statuses": clean_statuses(data.get("statuses")),
             "proposed_on": str(data.get("proposed_on") or ""), "threads_read": data.get("threads_read")}
 
 
-def save_list(shop: Shop, tags, approved, proposed_on="", threads_read=None):
-    """Write tags.yaml. The file is shop content and tracked by git: names, descriptions and counts only."""
+def save_list(shop: Shop, tags, approved, proposed_on="", threads_read=None, statuses=None):
+    """Write tags.yaml. The file is shop content and tracked by git: names, descriptions and counts only.
+    statuses: None keeps the ones the file has now (the shop's wording), or the defaults for a new file."""
     head = ("# Lead tags for this shop (plan 1.9). Written by `python -m runtime tags`; edit it freely: change a label\n"
             "# or a description, delete a tag, add one. Comments you add are not kept when a command rewrites the file.\n"
             "# A tag is behaviour or preference around grooming. Never health, money, family, ethnicity, religion or any\n"
             "# other sensitive trait: code drops such a tag whatever this file says.\n"
             "# `threads` = in how many of the threads read the model saw the tag. `approved: true` (or\n"
-            "# `python -m runtime tags --approve`) lets `tags --run` use the list.\n")
+            "# `python -m runtime tags --approve`) lets `tags --run` use the list.\n"
+            "# `statuses`: one status per customer, apart from the tags. The five keys are fixed by code; the label and\n"
+            "# the description are yours. A complaint is a separate yes or no beside the status, not a status.\n"
+            "# Per tag: `needs` = what the tagger must add: none, times (days and part of the day) or note (one short\n"
+            "# phrase). `action` = one sentence telling the agent what to do for a lead with this tag; a tag with no\n"
+            "# action is a description only. `rule` = optional, one of hand_off, confirm_stop, no_nudge, prefer_slots:\n"
+            "# code enforces it. Actions and rules are not used yet: they start with build piece T3.\n")
+    if statuses is None:
+        current = load_list(shop)
+        statuses = current["statuses"] if current else clean_statuses(None)
+    rows = []
+    for t in tags:
+        row = {k: t[k] for k in ("key", "label", "description", "threads") if k in t}
+        row["needs"] = t.get("needs") if t.get("needs") in NEEDS else "none"
+        if t.get("action"):
+            row["action"] = t["action"]
+        if t.get("rule") in RULES:
+            row["rule"] = t["rule"]
+        rows.append(row)
     body = {"approved": bool(approved), "proposed_on": proposed_on, "threads_read": threads_read,
-            "tags": [{k: t[k] for k in ("key", "label", "description", "threads") if k in t} for t in tags]}
+            "statuses": [{k: s[k] for k in ("key", "label", "description")} for s in statuses], "tags": rows}
     list_path(shop).write_text(head + yaml.safe_dump(body, sort_keys=False, allow_unicode=True, width=120))
 
 
@@ -495,14 +589,63 @@ def approve(shop: Shop) -> int:
 
 
 # ── tagging leads ──
-def tag_system(tag_list) -> list:
-    lines = "\n".join(f"- {t['key']}: {t['label']}. {t['description']}" for t in tag_list)
-    return [TAG_TASK + lines]
+_NEEDS_MARK = {"times": " [needs times]", "note": " [needs a note]"}
 
 
-def lead_job(shop: Shop, con: sqlite3.Connection, lead: dict, token, tag_list, now, tz, staff_pattern, stats=None) -> dict:
+def tag_system(tag_list, statuses=None) -> list:
+    lines = "\n".join(f"- {t['key']}: {t['label']}. {t['description']}{_NEEDS_MARK.get(t.get('needs'), '')}" for t in tag_list)
+    moods = "\n".join(f"- {s['key']}: {s['description']}" for s in (statuses or clean_statuses(None)))
+    return [TAG_TASK + lines + "\n\nThe statuses (pick exactly one):\n" + moods]
+
+
+def needs_of(tag_list) -> dict:
+    return {t["key"]: t.get("needs") or "none" for t in tag_list}
+
+
+def clean_detail(text, names=()) -> str:
+    """A tag's `detail` as it may be stored, or "" when it must be dropped (docs/tag-change-plan.md,
+    section 3): it holds an email or an `@`, a run of digits that reads as a phone, a name the outgoing
+    check looks for, a placeholder, or a sensitive word. The checks run on the whole phrase, then it is
+    cut to MAX_DETAIL characters. The tag itself stays."""
+    text = " ".join(str(text or "").split())
+    if not text:
+        return ""
+    if "@" in text or memory._EMAIL.search(text) or memory._PHONE.search(text) or _DIGITS.search(text):
+        return ""
+    if any(ch in text for ch in "[]{}"):          # a placeholder: it stands for a name, a phone or an email
+        return ""
+    pattern = _forms_pattern(names)
+    if pattern is not None and pattern.search(text):
+        return ""
+    if sensitive(text):
+        return ""
+    return text[:MAX_DETAIL].rstrip()
+
+
+def specifics_missing(row, needs) -> bool:
+    """A tag that needs specifics and has none: kept, and shown as "specifics missing"."""
+    if needs == "times":
+        return not row.get("days") and (row.get("part_of_day") or "any") == "any"
+    if needs == "note":
+        return not row.get("detail")
+    return False
+
+
+def specifics_text(row) -> str:
+    """A tag's specifics in words, for the page and the review file: "Sat, Sun, morning" or the detail."""
+    days = row.get("days") or []
+    days = [d for d in (days.split(",") if isinstance(days, str) else days) if d in DAYS]
+    part = row.get("part_of_day") or ""
+    words = [d.capitalize() for d in days] + ([part] if part in PARTS[:3] else [])
+    return ", ".join(words) or (row.get("detail") or "")
+
+
+def lead_job(shop: Shop, con: sqlite3.Connection, lead: dict, token, tag_list, now, tz, staff_pattern, stats=None,
+             statuses=None) -> dict:
     """What one tagger call needs, or {"skip": why} when the lead has nothing a person wrote (after
-    cleaning: a message that is only web code or a quoted old email does not count). `stats`: see `thread`."""
+    cleaning: a message that is only web code or a quoted old email does not count). `stats`: see `thread`.
+    `customer`: the ids (M3) of the messages the customer wrote, oldest first; `texts`: those messages, for
+    the complaint word scan in code (never sent anywhere); `times`: when each shown message was written."""
     cid = lead["customer_id"]
     messages = thread(con, cid, since=int(lead["created_at"]) - 300, stats=stats)
     if not written(messages):
@@ -514,26 +657,62 @@ def lead_job(shop: Shop, con: sqlite3.Connection, lead: dict, token, tag_list, n
     text = tools.card_text(card, messages_shown=True) + "\n\nmessages, oldest first:\n" + "\n".join(lines)
     if pattern is not None:
         text = pattern.sub("[name]", text)
-    return {"names": names, "ids": ids,
-            "request": model.build(tag_system(tag_list), text, tag_schema([t["key"] for t in tag_list]), call=CALL_TAG)}
+    by_id = {m["id"]: m for m in messages}
+    customer = [k for k, v in ids.items() if by_id[v]["kind"] == "inbound"]
+    return {"names": names, "ids": ids, "customer": customer, "texts": [by_id[ids[k]]["text"] for k in customer],
+            "times": {k: by_id[v]["at"] for k, v in ids.items()},
+            "request": model.build(tag_system(tag_list, statuses), text, tag_schema([t["key"] for t in tag_list]), call=CALL_TAG)}
 
 
-def read_answer(output: dict, ids: dict, keys) -> tuple:
-    """(tags, new tags) the answer may claim: a tag on the list, a known confidence, a message that was shown."""
-    tags, seen = [], set()
+def read_status(output: dict, customer, texts=()):
+    """The customer's status from a tagger answer, or None when there is none to set: the customer wrote
+    nothing (the status is then unknown, whatever the model said), or the answer names no known status.
+    customer: the ids of the customer's messages that were shown, oldest first. texts: those messages; a
+    complaint word in one of them sets the complaint flag even when the model did not (it never removes one).
+    Returns {"status", "open_complaint", "complaint_source", "evidence", "last"}; the last two are ids."""
+    if not customer or output.get("status") not in STATUSES:
+        return None
+    said = output.get("open_complaint") is True
+    scanned = any(guardrails.mentions_complaint(t) for t in texts)
+    return {"status": output["status"], "open_complaint": said or scanned,
+            "complaint_source": "both" if said and scanned else "model" if said else "words" if scanned else "",
+            "evidence": output.get("status_evidence") if output.get("status_evidence") in customer else customer[-1],
+            "last": customer[-1]}
+
+
+def read_answer(output: dict, ids: dict, keys, needs=None, names=(), stats=None) -> tuple:
+    """(tags, new tags) the answer may claim: a tag on the list, a known confidence, a message that was shown.
+    needs: {tag key: none, times or note}. A tag keeps only the specifics its `needs` asks for: days and
+    part of the day, or a detail that passed `clean_detail` (names: what the outgoing check looks for).
+    stats, when given, counts "detail dropped" and "specifics missing"."""
+    tags, seen, needs = [], set(), needs or {}
     for t in output.get("tags") or []:
         if not isinstance(t, dict) or t.get("tag") not in keys or t["tag"] in seen:
             continue
         if t.get("confidence") not in CONFIDENCES or t.get("evidence") not in ids:
             continue
         seen.add(t["tag"])
-        tags.append({"tag": t["tag"], "confidence": t["confidence"], "evidence_message_id": ids[t["evidence"]]})
+        row = {"tag": t["tag"], "confidence": t["confidence"], "evidence_message_id": ids[t["evidence"]],
+               "days": [], "part_of_day": "", "detail": ""}
+        need = needs.get(t["tag"], "none")
+        if need == "times":
+            given = t.get("days") if isinstance(t.get("days"), list) else []
+            row["days"] = [d for d in DAYS if d in given]
+            row["part_of_day"] = t.get("part_of_day") if t.get("part_of_day") in PARTS else ""
+        elif need == "note":
+            row["detail"] = clean_detail(t.get("detail"), names)
+            if stats is not None and not row["detail"] and str(t.get("detail") or "").strip():
+                stats["detail dropped"] = stats.get("detail dropped", 0) + 1
+        if stats is not None and specifics_missing(row, need):
+            stats["specifics missing"] = stats.get("specifics missing", 0) + 1
+        tags.append(row)
     new = []
     for t in (output.get("new_tags") or [])[:1]:
         tag = clean_tag(t)
         if tag is None or t.get("confidence") not in CONFIDENCES or t.get("evidence") not in ids:
             continue
-        found = {"tag": tag["key"], "confidence": t["confidence"], "evidence_message_id": ids[t["evidence"]]}
+        found = {"tag": tag["key"], "confidence": t["confidence"], "evidence_message_id": ids[t["evidence"]],
+                 "days": [], "part_of_day": "", "detail": ""}
         if tag["key"] in keys:                  # it is on the list after all
             if tag["key"] not in seen:
                 tags.append(found)
@@ -558,13 +737,14 @@ def run(shop: Shop, dry_run=False, again=False, limit=None, client=None) -> int:
                 raise Stop("No API key is set, so no lead was tagged. Save a key in the page's Settings "
                            "(python -m runtime serve), then run this again.")
         tag_list = current["tags"] if current else []
-        keys = {t["key"] for t in tag_list}
+        keys, needs = {t["key"] for t in tag_list}, needs_of(tag_list)
+        statuses = current["statuses"] if current else None
         monitor = json.loads(leads_path(shop).read_text())
         tz, con = ZoneInfo(shop.timezone), _snapshot(shop)
         now = int(datetime.strptime(monitor["as_of_utc"] + " +0000", "%Y-%m-%d %H:%M:%S %z").timestamp())
         counts = {k: 0 for k in ("leads", "already tagged", "no signal, no call", "calls", "tagged", "no signal, model",
-                                 "new tag proposed")}
-        refused, size, cleaning = {}, 0, {}
+                                 "new tag proposed", "customer wrote", "status set", "status kept as you cleared it")}
+        refused, size, cleaning, checks = {}, 0, {}, {}
         try:
             staff = _forms_pattern(staff_names(con))
             with ledger.session(shop) as led:
@@ -576,7 +756,7 @@ def run(shop: Shop, dry_run=False, again=False, limit=None, client=None) -> int:
                         counts["already tagged"] += 1
                         continue
                     token = "L-0000" if dry_run else led.token(cid)
-                    job = lead_job(shop, con, lead, token, tag_list, now, tz, staff, stats=cleaning)
+                    job = lead_job(shop, con, lead, token, tag_list, now, tz, staff, stats=cleaning, statuses=statuses)
                     if "skip" in job:
                         counts["no signal, no call"] += 1
                         if not dry_run:
@@ -585,6 +765,7 @@ def run(shop: Shop, dry_run=False, again=False, limit=None, client=None) -> int:
                     if limit is not None and counts["calls"] >= limit:
                         continue
                     counts["calls"] += 1
+                    counts["customer wrote"] += bool(job["customer"])
                     if dry_run:
                         for k in outgoing.problems(job["request"], job["names"]):
                             refused[k] = refused.get(k, 0) + 1
@@ -598,9 +779,15 @@ def run(shop: Shop, dry_run=False, again=False, limit=None, client=None) -> int:
                     if output is None:
                         counts[outcome] = counts.get(outcome, 0) + 1
                         continue
-                    tags, new = read_answer(output, job["ids"], keys)
+                    tags, new = read_answer(output, job["ids"], keys, needs, job["names"], stats=checks)
                     led.set_tags(cid, tags, note="the model found none")
                     counts["tagged" if tags else "no signal, model"] += 1
+                    mood = read_status(output, job["customer"], job["texts"])
+                    if mood is not None:        # None: the customer wrote nothing, so the status stays unknown (no row)
+                        kept = led.set_lead_status(cid, mood["status"], "real", mood["open_complaint"],
+                                              evidence_message_id=job["ids"][mood["evidence"]], last_message_id=job["ids"][mood["last"]],
+                                              since=job["times"][mood["evidence"]], complaint_source=mood["complaint_source"])
+                        counts["status set" if kept else "status kept as you cleared it"] += 1
                     for t in new:
                         led.add_tag_proposal(cid, t["key"], t["label"], t["description"], t["confidence"], t["evidence_message_id"])
                         counts["new tag proposed"] += 1
@@ -621,9 +808,13 @@ def run(shop: Shop, dry_run=False, again=False, limit=None, client=None) -> int:
               + f"   API key set: {'yes' if apikey.status(shop)['set'] else 'no'}")
         print(f"  messages cleaned: {cleaning.get('cleaned', 0)}   messages empty after cleaning: {cleaning.get('empty', 0)}"
               f"   (messages a person wrote, of the leads not already tagged)")
+        print(f"  calls for a lead whose customer wrote, so a status can be read: {counts['customer wrote']}; "
+              f"the other leads stay \"unknown\"   tags that need specifics: {sum(n != 'none' for n in needs.values())}")
         return 0
     print(f"Tags, {shop.slug}: " + ", ".join(f"{k} {v}" for k, v in counts.items() if v or k in ("leads", "calls", "tagged"))
           + ". Leads only; local rows, nothing is written to MoeGo.")
+    print(f"  specifics: a detail dropped by the checks {checks.get('detail dropped', 0)}, "
+          f"tags kept with their specifics missing {checks.get('specifics missing', 0)}")
     print("Next: python -m runtime tags --review   (30 leads for you to check before the tags are relied on)")
     return 0
 
@@ -632,17 +823,34 @@ def run(shop: Shop, dry_run=False, again=False, limit=None, client=None) -> int:
 def summary(led: ledger.Ledger, tag_list) -> dict:
     """Counts for the command line and the page. No lead is named."""
     per_tag, tagged, none = {}, 0, 0
+    needs, specifics = needs_of(tag_list), {}
     for rows in led.tags(origins=("real",)).values():
         real = [r for r in rows if r["tag"] != NO_SIGNAL]
         tagged += bool(real)
         none += not real
         for r in real:
             per_tag[r["tag"]] = per_tag.get(r["tag"], 0) + 1
+            need = needs.get(r["tag"], "none")
+            if need != "none":      # piece T2: how many leads carry the tag with, and without, its specifics
+                missing = specifics_missing({**r, "days": r.get("days") or ""}, need)
+                specifics.setdefault(r["tag"], {"with": 0, "missing": 0})["missing" if missing else "with"] += 1
     proposals = {}
     for p in led.tag_proposals():
         proposals.setdefault(p["key"], {"key": p["key"], "label": p["label"], "leads": 0})["leads"] += 1
+    # Piece T2: leads per status, real rows only. A lead with no row is unknown; the caller knows how many leads there are.
+    moods, complaints, cleared = {k: 0 for k in STATUSES}, 0, 0
+    for rows in led.statuses(origins=("real",)).values():
+        for r in rows:
+            if r["cleared_at"]:
+                cleared += 1
+                continue
+            moods[r["status"]] += 1
+            complaints += bool(r["open_complaint"])
     return {"list_size": len(tag_list), "leads_tagged": tagged, "leads_no_signal": none, "per_tag": per_tag,
-            "proposals": sorted(proposals.values(), key=lambda p: -p["leads"])}
+            "proposals": sorted(proposals.values(), key=lambda p: -p["leads"]),
+            "specifics": specifics, "statuses": moods, "open_complaints": complaints, "statuses_cleared": cleared,
+            "tags_without_action": sum(not t.get("action") for t in tag_list),
+            "tags_with_rule": sum(bool(t.get("rule")) for t in tag_list)}
 
 
 def status(shop: Shop) -> int:
@@ -660,7 +868,24 @@ def status(shop: Shop) -> int:
               f"(shops/{shop.slug}/{FILE_NAME}).")
     print(f"  leads with a tag: {s['leads_tagged']}   leads with no signal: {s['leads_no_signal']}")
     for t in (current["tags"] if current else []):
-        print(f"  {t['key']:<32} {s['per_tag'].get(t['key'], 0):>4} leads   {t['label']}")
+        sp = s["specifics"].get(t["key"])
+        print(f"  {t['key']:<32} {s['per_tag'].get(t['key'], 0):>4} leads   {t['label']}"
+              + (f"   needs {t['needs']}: {sp['with'] if sp else 0} with specifics, {sp['missing'] if sp else 0} without" if t["needs"] != "none" else "")
+              + (f"   rule {t['rule']}" if t["rule"] else "") + ("" if t["action"] else "   no action (description only)"))
+    if current is not None:
+        print(f"  tags with no action: {s['tags_without_action']} of {len(current['tags'])}   tags with a code rule: {s['tags_with_rule']}"
+              f"   (actions and rules are used from build piece T3)")
+    known = sum(s["statuses"].values())
+    total = None
+    try:
+        from core.state import leads_path
+        total = len(json.loads(leads_path(shop).read_text())["leads"])
+    except (OSError, ValueError, KeyError):
+        pass
+    print("  status, one per lead (from real messages): " + ", ".join(f"{k} {v}" for k, v in s["statuses"].items())
+          + (f", unknown {total - known - s['statuses_cleared']}" if total is not None else "")
+          + (f", cleared by you {s['statuses_cleared']}" if s["statuses_cleared"] else "")
+          + f"   open complaint: {s['open_complaints']}")
     for p in s["proposals"]:
         print(f"  new tag proposed by the tagger: {p['key']} ({p['label']}), for {p['leads']} leads. "
               f"--accept {p['key']} or --decline {p['key']}")
@@ -673,11 +898,11 @@ def decide(shop: Shop, key, accept: bool) -> int:
         if not waiting:
             print(f"No waiting proposal with the key {key!r}. Run `python -m runtime tags` to list them.")
             return 1
-        current = load_list(shop) or {"tags": [], "approved": False, "proposed_on": "", "threads_read": None}
+        current = load_list(shop) or {"tags": [], "approved": False, "proposed_on": "", "threads_read": None, "statuses": None}
         if accept and key not in {t["key"] for t in current["tags"]}:
             p = waiting[0]
             tags = current["tags"] + [{"key": key, "label": p["label"], "description": p["description"]}]
-            save_list(shop, tags, current["approved"], current["proposed_on"], current["threads_read"])
+            save_list(shop, tags, current["approved"], current["proposed_on"], current["threads_read"], current["statuses"])
         n = led.decide_tag_proposal(key, accept)
     print(f"{'Accepted' if accept else 'Declined'}: {key}, proposed for {n} leads."
           + (f" It is now on the list and on those leads." if accept else " Nothing was tagged with it."))
@@ -691,6 +916,55 @@ def labels(shop: Shop) -> dict:
     return out
 
 
+def status_labels(shop: Shop) -> dict:
+    current = load_list(shop)
+    return {s["key"]: s["label"] for s in (current["statuses"] if current else clean_statuses(None))}
+
+
+def needs_for(shop: Shop) -> dict:
+    current = load_list(shop)
+    return needs_of(current["tags"] if current else [])
+
+
+def signal_times(shop: Shop):
+    """For the history table (`core.leads.signals`, change plan 9.2): per lead, when the message behind
+    each real tag and behind the real status was written. Keys and times only; None when no lead carries
+    a tag from the model yet. Reads the ledger and the snapshot, writes nothing."""
+    from core import leads
+    current = load_list(shop)
+    if current is None or not ledger.ledger_path(shop).exists():
+        return None
+    led = ledger.open_ledger(shop, leads.snapshot_as_of(shop))
+    try:
+        rows, moods = led.tags(origins=("real",)), led.statuses(origins=("real",))
+    finally:
+        led.close()
+    out = {}
+    con = _snapshot(shop)
+    try:
+        for cid, mine in rows.items():
+            for r in mine:
+                if r["tag"] == NO_SIGNAL or r["evidence_message_id"] is None:
+                    continue
+                m = con.execute("SELECT create_time FROM messages WHERE rowid = ?", (r["evidence_message_id"],)).fetchone()
+                if m is not None:
+                    out.setdefault(cid, {"tags": {}})["tags"][r["tag"]] = int(m[0] or 0)
+    finally:
+        con.close()
+    if not out:
+        return None
+    for cid, mine in moods.items():
+        out.setdefault(cid, {"tags": {}})["status"] = (mine[0]["status"], mine[0]["since"])
+    return {"labels": {t["key"]: t["label"] for t in current["tags"]}, "statuses": list(STATUSES), "leads": out}
+
+
+def clear_status(shop: Shop, customer_id) -> dict:
+    """The user clears a lead's status and complaint flag in the page. A local row only."""
+    with ledger.session(shop) as led:
+        cleared = led.clear_lead_status(customer_id)
+    return {"ok": True, "cleared": cleared}
+
+
 def shown(con: sqlite3.Connection, customer_id, text) -> str:
     """A real message as the page may show it: phones and emails masked, and the lead's last name too
     (the page shows a first name and never a last name)."""
@@ -701,21 +975,52 @@ def shown(con: sqlite3.Connection, customer_id, text) -> str:
     return mask(memory.scrub(text or "", pairs))
 
 
-def page_tags(con: sqlite3.Connection, rows, tag_labels, tz) -> list:
-    """A lead's tag rows as the page shows them: label, confidence, origin and the message behind each,
-    masked (plan 1.9: the evidence is shown in the page only)."""
-    out = []
+def _evidence(con: sqlite3.Connection, customer_id, message_id, tz):
+    """The snapshot message behind a tag or a status, as the page may show it; None when there is none."""
+    if message_id is None:
+        return None
+    m = con.execute("SELECT message_text, create_time, type FROM messages WHERE rowid = ?", (message_id,)).fetchone()
+    if m is None:
+        return None
+    return {"text": shown(con, customer_id, textclean.clean_message(m[0])), "from": "customer" if m[2] == 2 else "shop",
+            "at_local": datetime.fromtimestamp(int(m[1] or 0), tz).strftime("%Y-%m-%d %H:%M")}
+
+
+def page_tags(con: sqlite3.Connection, rows, tag_labels, tz, tag_needs=None) -> list:
+    """A lead's tag rows as the page shows them: label, confidence, origin, the specifics (piece T2) and
+    the message behind each, masked (plan 1.9: the evidence is shown in the page only)."""
+    from core.state import mask
+    out, tag_needs = [], tag_needs or {}
     for r in rows:
-        evidence = None
-        if r["evidence_message_id"] is not None:
-            m = con.execute("SELECT message_text, create_time, type FROM messages WHERE rowid = ?",
-                            (r["evidence_message_id"],)).fetchone()
-            if m is not None:
-                evidence = {"text": shown(con, r["customer_id"], textclean.clean_message(m[0])), "from": "customer" if m[2] == 2 else "shop",
-                            "at_local": datetime.fromtimestamp(int(m[1] or 0), tz).strftime("%Y-%m-%d %H:%M")}
+        need = tag_needs.get(r["tag"], "none")
+        spec = {"days": [d for d in (r.get("days") or "").split(",") if d in DAYS],
+                "part_of_day": r.get("part_of_day") or "", "detail": mask(r.get("detail") or "")}
         out.append({"key": r["tag"], "label": tag_labels.get(r["tag"]) or r["tag"].replace("_", " ").capitalize(),
-                    "confidence": r["confidence"], "origin": r["origin"], "note": r["note"], "evidence": evidence})
+                    "confidence": r["confidence"], "origin": r["origin"], "note": r["note"],
+                    "evidence": _evidence(con, r["customer_id"], r["evidence_message_id"], tz),
+                    **spec, "needs": need, "specifics": mask(specifics_text(spec)), "specifics_missing": specifics_missing(spec, need)})
     return out
+
+
+def page_status(con: sqlite3.Connection, rows, labels, tz, chat=()):
+    """A lead's status as the page shows it, or None = unknown. The status in force: the conversation's
+    row when there is one, else the real one. `chat`: the lead's conversation log, for the message behind a
+    conversation's status. Every text is masked."""
+    from core.state import mask
+    r = ledger.status_in_force(rows)
+    if r is None:
+        return None
+    evidence = _evidence(con, r["customer_id"], r["evidence_message_id"], tz)
+    if evidence is None and r["note"].startswith("conversation message "):
+        row = next((c for c in chat if str(c["id"]) == r["note"].rsplit(" ", 1)[-1]), None)
+        if row is not None:
+            evidence = {"text": mask(row["text"]), "from": "customer",
+                        "at_local": datetime.fromtimestamp(int(row["at"]), tz).strftime("%Y-%m-%d %H:%M")}
+    day = lambda t: datetime.fromtimestamp(int(t), tz).strftime("%Y-%m-%d")
+    return {"key": r["status"], "label": labels.get(r["status"]) or r["status"].capitalize(), "origin": r["origin"],
+            "open_complaint": bool(r["open_complaint"]), "complaint_source": r["complaint_source"],
+            "since_local": day(r["since"]), "set_local": day(r["set_at"]),
+            "cleared": bool(r["cleared_at"]), "cleared_local": day(r["cleared_at"]) if r["cleared_at"] else "", "evidence": evidence}
 
 
 def review(shop: Shop, count=REVIEW_LEADS, seed=SEED) -> int:
@@ -726,9 +1031,11 @@ def review(shop: Shop, count=REVIEW_LEADS, seed=SEED) -> int:
     monitor = json.loads(leads_path(shop).read_text())
     by_id = {x["customer_id"]: x for x in monitor["leads"]}
     tz, tag_labels = ZoneInfo(shop.timezone), labels(shop)
+    tag_needs, mood_labels = needs_for(shop), status_labels(shop)
     led = ledger.open_ledger(shop, leads.snapshot_as_of(shop))
     try:
         all_tags = {cid: rows for cid, rows in led.tags(origins=("real",)).items() if cid in by_id}
+        moods = led.statuses(origins=("real",))
         tokens = {cid: led.con.execute("SELECT token FROM lead_tokens WHERE customer_id = ?", (cid,)).fetchone() for cid in all_tags}
     finally:
         led.close()
@@ -750,20 +1057,31 @@ def review(shop: Shop, count=REVIEW_LEADS, seed=SEED) -> int:
             lead = by_id[cid]
             first = (con.execute("SELECT first_name FROM customers WHERE customer_id = ?", (cid,)).fetchone() or [""])[0] or ""
             tag_html = []
-            for t in page_tags(con, all_tags[cid], tag_labels, tz):
+            for t in page_tags(con, all_tags[cid], tag_labels, tz, tag_needs):
                 ev = t["evidence"]
-                tag_html.append(f"<li><b>{e(t['label'])}</b>" + (f" · {e(t['confidence'])}" if t["confidence"] else "")
+                spec = (f": <i>{e(t['specifics'])}</i>" if t["specifics"] else
+                        " <i>(specifics missing 缺具体内容)</i>" if t["specifics_missing"] else "")
+                tag_html.append(f"<li><b>{e(t['label'])}</b>{spec}" + (f" · {e(t['confidence'])}" if t["confidence"] else "")
                                 + (f"<blockquote>{e(ev['from'])}, {html.escape(ev['at_local'])}: {html.escape(ev['text'])}</blockquote>" if ev else "") + "</li>")
+            mood = page_status(con, moods.get(cid), mood_labels, tz)
+            if mood is None:
+                mood_html = "<p class=\"mood\"><b>Status 状态: unknown</b> (the customer wrote nothing 客户没写过消息)</p>"
+            else:
+                ev = mood["evidence"]
+                mood_html = (f"<p class=\"mood\"><b>{e(mood['label'])}</b> · since {e(mood['since_local'])}"
+                             + (" · <b>open complaint 有未解决的投诉</b>" if mood["open_complaint"] else " · no open complaint 无投诉")
+                             + (" · cleared by you 你已清除" if mood["cleared"] else "") + "</p>"
+                             + (f"<blockquote>{e(ev['from'])}, {html.escape(ev['at_local'])}: {html.escape(ev['text'])}</blockquote>" if ev else ""))
             msgs = written(thread(con, cid, since=int(lead["created_at"]) - 300))[-LEAD_MESSAGES:]
             rows = "".join(f"<p class=\"{m['kind']}\"><small>{'customer' if m['kind'] == 'inbound' else 'shop staff'} · "
                            f"{datetime.fromtimestamp(m['at'], tz):%Y-%m-%d %H:%M}</small><br>{html.escape(shown(con, cid, m['text']))}</p>" for m in msgs)
             token = tokens[cid][0] if tokens.get(cid) else ""
             cards.append(
                 f"<section><h2>{n}. {e(first.split(' ')[0])} <small>{e(token)} · {e(lead['state'].replace('_', ' '))}</small></h2>"
-                f"<ul>{''.join(tag_html)}</ul>"
+                f"<ul>{''.join(tag_html)}</ul>{mood_html}"
                 f"<div class=\"verdict\">" + "".join(
                     f"<label><input type=\"radio\" name=\"v{n}\" value=\"{v}\"> {words}</label>"
-                    for v, words in (("right", "Tags are right 标签对"), ("wrong", "A tag is wrong 有标签错了"),
+                    for v, words in (("right", "Tags and status are right 标签和状态都对"), ("wrong", "A tag, its specifics or the status is wrong 标签、具体内容或状态有错"),
                                      ("missing", "A tag is missing 漏了标签")))
                 + f"</div><details><summary>Messages a person wrote ({len(msgs)}) 人写的消息</summary>{rows}</details></section>")
     finally:
@@ -775,9 +1093,10 @@ blockquote{{margin:4px 0 8px;padding:6px 10px;background:#f4f4f4;border-radius:6
 p.inbound{{background:#eef5ff;padding:6px 10px;border-radius:6px}}p.staff_text{{padding:6px 10px}}#tally{{position:sticky;top:0;background:#fff;padding:8px 0;border-bottom:1px solid #ddd}}</style>
 <h1>Tag review: {len(picked)} leads 标签抽查</h1>
 <p>Local file with real customer messages. Do not share or copy it. 本地文件，含真实客户消息，请勿外传。</p>
-<p>For each lead: read the tags and the message behind each, open the messages if you need them, and pick one answer.
+<p>For each lead: read the tags, the specifics in italics after a tag, the status under the tags and the message behind
+each; open the messages if you need them, and pick one answer.
 The tally on top counts your answers; nothing is saved or sent anywhere.<br>
-每个 lead：看标签和它依据的那条消息，需要时展开全部消息，然后选一个答案。顶部会统计你的选择；不会保存，也不会发到任何地方。</p>
+每个 lead：看标签、标签后面斜体的具体内容、标签下方的状态，以及各自依据的那条消息，需要时展开全部消息，然后选一个答案。顶部会统计你的选择；不会保存，也不会发到任何地方。</p>
 <div id="tally"></div>
 {''.join(cards)}
 <script>

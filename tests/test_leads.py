@@ -241,7 +241,7 @@ class History(unittest.TestCase):
             leads._print_channels(self.data)
             leads._print_signals(leads.signals(self.data))
         said = buf.getvalue()
-        for part in ("Channel table", "online booking", "By web source", "History table", "still not booked at 1 day", "piece T2"):
+        for part in ("Channel table", "online booking", "By web source", "History table", "still not booked at 1 day", "have not been tagged"):
             self.assertIn(part, said)
         for gone in ("Do you have a time", "What do you charge", "Hello, still looking"):
             self.assertNotIn(gone, said)

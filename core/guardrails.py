@@ -69,6 +69,18 @@ def is_stop_message(text) -> bool:
     return whole in STOP_WORDS or bool(_STOP_PHRASE.search(text))
 
 
+# Piece T2 (docs/tag-change-plan.md, change B): words that mark an open complaint. A second net beside the
+# tagger's own answer: the scan can only add a complaint, never remove one.
+_COMPLAINT = re.compile(
+    r"\b(refunds?|refunded|money back|complaints?|complain(?:ing|ed|s)?|(?:bad|negative|terrible|one[- ]star|1[- ]star) reviews?|"
+    r"charge ?backs?|dispute (?:the|this|my) charge|report (?:you|this|the shop)|unacceptable)\b", re.I)
+
+
+def mentions_complaint(text) -> bool:
+    """True when a customer's message holds a complaint word (refund, complaint, bad review and the like)."""
+    return bool(text) and bool(_COMPLAINT.search(text))
+
+
 def skip_reasons(lead) -> list:
     """Why a lead is never contacted. `lead` is None for a record that is not in the lead list."""
     if lead is None:

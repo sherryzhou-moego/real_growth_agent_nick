@@ -61,7 +61,7 @@ core/         code
   content.py    loads the shop's playbook, rules and templates
   catalog.py    loads the shop's services.yaml: a service's length, who may perform it, its price (`get_service_prices`)
   guardrails.py every guardrail
-  ledger.py     state.sqlite: timed messages, the user's actions on them, events, suppression list, bookings, the conversation log
+  ledger.py     state.sqlite: timed messages, the user's actions on them, events, suppression list, bookings, the conversation log, lead tags and each customer's status
   planner.py    `plan`: which lead is due which step
   slots.py      `slots`: open slots computed from the snapshot, and the backtest
   bookings.py   book and cancel a local booking (simulated or typed, never real); runs the guardrails
@@ -74,14 +74,14 @@ core/         code
   tools.py      the read tools of plan 1.5 as code: lead card as a token, open slots, shop rules, memory
   writer.py     `write`: the model writes or rewrites a waiting draft; checks the answer; logs every call
   textclean.py  `clean_message`: web code, quoted old email and signature lines removed from a message before it is read for tags
-  tags.py       `tags`: the tag list from sampled threads, tagging of leads, the review file; drops sensitive tags
+  tags.py       `tags`: the tag list from sampled threads, tagging of leads (a tag's specifics, one status per customer and the complaint flag), the review file; drops sensitive tags and details
   conversation.py  the agent's side of a conversation: one incoming message, live tags, the reply call and its actions (reply, book, hand off, opt-out, declined), every reply checked before it is delivered
   simulator.py  `simulate`: the customer simulator, its personas, each lead's own clock, `--auto-approve`, `--reset`
   chat.py       the page's side of a conversation: the user types as a customer (`typed`), hand-back to the simulator, advance one lead
   state.py      builds state.json, what the page reads
   serve.py      the local server
 tests/        unit tests; the Redshift runner is stubbed
-shops/<shop>/ content, not code: shop.yaml, rules.yaml, services.yaml, attitudes.yaml (the simulator's customers), tags.yaml (the tag list, once proposed), playbooks/, memory/
+shops/<shop>/ content, not code: shop.yaml, rules.yaml, services.yaml, attitudes.yaml (the simulator's customers), tags.yaml (the statuses and the tag list, each tag with `needs`, `action`, `rule`), playbooks/, memory/
 web/          the local page (index.html) and web/live-agent-notes.md
 data/<shop>/  real data, local only: snapshot.sqlite, state.sqlite, leads.json, state.json, api-key (the user's key), tags-review.html
 ```

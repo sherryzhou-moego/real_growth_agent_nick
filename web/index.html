@@ -3105,13 +3105,32 @@
   // 03-live-agent (piece 6): the lead's tags in the drawer (state.json: lead.tags; null = not tagged yet). Each tag shows its
   // confidence and origin, and opens to the message behind it. The server has masked that text; esc() as everywhere.
   function liveTagsHtml(l) {
-    if (!l.tags) return `<div><dt>Lead tags</dt><dd class="lt-none">Not tagged yet</dd></div>`;
+    if (!l.tags) return `${liveStatusHtml(l)}<div><dt>Lead tags</dt><dd class="lt-none">Not tagged yet</dd></div>`;
     const real = l.tags.filter(t => t.key !== 'no_signal');
-    if (!real.length) return `<div><dt>Lead tags</dt><dd class="lt-none">No signal${l.tags[0] && l.tags[0].note ? ` · ${esc(l.tags[0].note)}` : ''} · ${esc(l.tags[0] ? l.tags[0].origin : 'real')}</dd></div>`;
-    return `<div><dt>Lead tags</dt><dd class="lt-tags">${real.map(t => `
-      <details class="lt-tag"><summary><span class="tag neutral">${esc(t.label)}</span><span class="lt-meta">${t.confidence ? `${esc(t.confidence)} confidence · ` : ''}${esc(t.origin)}</span></summary>
+    if (!real.length) return `${liveStatusHtml(l)}<div><dt>Lead tags</dt><dd class="lt-none">No signal${l.tags[0] && l.tags[0].note ? ` · ${esc(l.tags[0].note)}` : ''} · ${esc(l.tags[0] ? l.tags[0].origin : 'real')}</dd></div>`;
+    // piece T2: a tag carries its specifics on the chip ("Limited times: Sat, morning"); one that needs them and has none says so.
+    return `${liveStatusHtml(l)}<div><dt>Lead tags</dt><dd class="lt-tags">${real.map(t => `
+      <details class="lt-tag"><summary><span class="tag neutral">${esc(t.label)}${t.specifics ? `: ${esc(t.specifics)}` : ''}</span><span class="lt-meta">${t.specifics_missing ? 'specifics missing · ' : ''}${t.confidence ? `${esc(t.confidence)} confidence · ` : ''}${esc(t.origin)}</span></summary>
         ${t.evidence ? `<div class="lt-ev"><span class="lt-meta">The message behind it · ${esc(t.evidence.from)} · ${esc(t.evidence.at_local)} · real</span><q>${esc(t.evidence.text)}</q></div>` : `<div class="lt-ev"><span class="lt-meta">No message on file for this tag</span></div>`}
       </details>`).join('')}</dd></div>`;
+  }
+  // 03-live-agent (piece T2): the customer's one status, apart from the tags (state.json: lead.status; null = unknown), with
+  // the date it holds since, the open-complaint flag and the message behind it. "Clear" is the user's own action on a local row
+  // (POST /api/leads/<id>/clear-status); the next customer message sets a status again. The server has masked every text.
+  const LIVE_STATUS_TONE = { satisfied: 'success', neutral: 'neutral', confused: 'office', unhappy: 'amber', angry: 'danger' };
+  function liveStatusHtml(l) {
+    const s = l.status;
+    if (!s) return `<div><dt>Status</dt><dd class="lt-none">Unknown · ${l.tags ? 'the customer has written nothing' : 'not tagged yet'}</dd></div>`;
+    const name = esc(String(s.label || s.key).replace(/^status:\s*/i, '')), word = name.charAt(0).toUpperCase() + name.slice(1);
+    if (s.cleared) return `<div><dt>Status</dt><dd class="lt-none">Cleared by you on ${esc(s.cleared_local)} · it was ${name}${s.open_complaint ? ', with an open complaint' : ''} · a new message from the customer sets it again</dd></div>`;
+    const busy = LIVE.chat.busy && LIVE.chat.busy.who === l.id;
+    return `<div><dt>Status</dt><dd class="lt-tags">
+      <details class="lt-tag"><summary><span class="tag ${LIVE_STATUS_TONE[s.key] || 'neutral'}">${word}</span>${s.open_complaint ? '<span class="tag danger">Open complaint</span>' : ''}<span class="lt-meta">since ${esc(s.since_local)} · ${esc(s.origin)}</span></summary>
+        <div class="lt-ev">${s.evidence ? `<span class="lt-meta">The message behind it · ${esc(s.evidence.from)} · ${esc(s.evidence.at_local)} · ${esc(s.origin)}</span><q>${esc(s.evidence.text)}</q>` : '<span class="lt-meta">No message on file for this status</span>'}
+          ${s.open_complaint ? `<span class="lt-meta">Open complaint: ${s.complaint_source === 'words' ? 'found by a word scan in code' : s.complaint_source === 'both' ? 'read by the model and found by a word scan in code' : 'read by the model'}</span>` : ''}
+          <span><button class="btn btn-secondary btn-sm" data-lcdo="clear-status:${l.id}" type="button"${busy ? ' disabled' : ''}>Clear status${s.open_complaint ? ' and complaint' : ''}</button> <span class="lt-meta">It does not wear off by itself. Local only.</span></span>
+        </div>
+      </details></dd></div>`;
   }
   // 03-live-agent (piece 3a): leads closed without a booking sit on the Done tab. Not OUTCOME.team: that one opens the demo's hand-off flow.
   const LIVE_DONE = { opted_out: { label: 'Opted out', tone: 'red' }, handed_off: { label: 'Handed off', tone: 'amber' }, declined: { label: 'Not interested', tone: 'grey' }, booked: { label: 'Booked', tone: 'green' } };

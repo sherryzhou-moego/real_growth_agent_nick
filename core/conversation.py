@@ -413,11 +413,13 @@ def live_tags(ctx: Ctx, cid, origin) -> str:
         return "no_list"
     keys = [t["key"] for t in ctx.tag_list["tags"]]
     lead = ctx.lead(cid)
-    lines, ids = conversation_lines(ctx.led.conversation(cid), _scrub(ctx, cid), with_ids=True)
+    log = ctx.led.conversation(cid)
+    lines, ids = conversation_lines(log, _scrub(ctx, cid), with_ids=True)
     card = tools.get_lead_card(ctx.shop, ctx.con, lead, ctx.led.token(cid), ctx.clock(cid), ctx.tz)
     text = (tools.card_text(card, messages_shown=True) + "\n\nmessages of a test conversation, oldest first "
             "(\"you\" is the shop's assistant; tag the customer only):\n" + "\n".join(lines))
-    request = model.build(shop_tags.tag_system(ctx.tag_list["tags"]), text, shop_tags.tag_schema(keys), call=shop_tags.CALL_TAG)
+    request = model.build(shop_tags.tag_system(ctx.tag_list["tags"], ctx.tag_list.get("statuses")), text,
+                          shop_tags.tag_schema(keys), call=shop_tags.CALL_TAG)
     try:
         output, outcome = shop_tags._call(ctx.shop, ctx.led, shop_tags.CALL_TAG, request, ctx.names, ctx.client, cid)
     except shop_tags.Stop as err:
@@ -425,10 +427,19 @@ def live_tags(ctx: Ctx, cid, origin) -> str:
     ctx.counts["tagger:" + outcome] += 1
     if output is None:
         return outcome
-    found, new = shop_tags.read_answer(output, ids, keys)
-    rows = [{"tag": t["tag"], "confidence": t["confidence"], "evidence_message_id": None,
-             "note": f"conversation message {t['evidence_message_id']}"} for t in found]
+    found, new = shop_tags.read_answer(output, ids, keys, shop_tags.needs_of(ctx.tag_list["tags"]), ctx.names)
+    rows = [{**t, "evidence_message_id": None, "note": f"conversation message {t['evidence_message_id']}"} for t in found]
     ctx.led.set_tags(cid, rows, origin=origin, note="the model found none")
+    # Piece T2 (change B, the data half): the same answer carries the customer's status and the complaint
+    # flag. It is stored with the conversation's origin, so it never replaces the real status. When the
+    # call fails nothing is written and the last status stays. No rule reads it yet (piece T3).
+    said = [(f"M{i + 1}", r) for i, r in enumerate(log) if r["sender"] == "customer"]
+    mood = shop_tags.read_status(output, [k for k, _ in said], [r["text"] for _, r in said])
+    if mood is not None:
+        behind = dict(said)[mood["evidence"]]
+        ctx.led.set_lead_status(cid, mood["status"], origin, mood["open_complaint"], note=f"conversation message {behind['id']}",
+                           last_message_id=ids[mood["last"]], since=behind["at"], complaint_source=mood["complaint_source"])
+        ctx.counts["status:" + mood["status"]] += 1
     for t in new:
         ctx.led.add_tag_proposal(cid, t["key"], t["label"], t["description"], t["confidence"], None, origin=origin)
     return outcome

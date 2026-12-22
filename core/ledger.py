@@ -20,7 +20,11 @@ Tables (piece 3a; later pieces add the conversation log, bookings, tags and prop
                    stays in the snapshot), origin. Tags from real history are `real`; a conversation's
                    tags carry its origin and never replace the real ones
   tag_proposals    a new tag the tagger proposed for a lead; it applies only after the user accepts it
-  lead_clock       a lead's own clock, once code has advanced it (plan 1.4); absent = the as-of time
+  lead_status      one status per customer and origin (piece T2): satisfied, neutral, confused, unhappy or
+                   angry, the open-complaint flag, the message behind it and its date. No row = unknown.
+                   At most one real row (from real messages) and one conversation row (simulated or typed)
+  lead_status_history  every status row that was replaced, with when
+  lead_clock      a lead's own clock, once code has advanced it (plan 1.4); absent = the as-of time
   conversation_messages  the conversation log (piece 7a): every delivered timed message, reply, customer
                    message and system line of a simulated or typed conversation, in time order
   conversations    one row per lead with a conversation: open or ended, how it ended, what it settled
@@ -60,7 +64,7 @@ USER_REJECT = "user: "                 # prefix of timed_messages.reason when th
 REWRITTEN = "rewritten: "              # prefix when a rewrite replaced it (piece 5 writes the new draft)
 BOOKING_ORIGINS = ("simulated", "typed")  # a local booking is never real
 BOOKING_STATUSES = ("booked", "cancelled")
-SCHEMA_VERSION = "8"
+SCHEMA_VERSION = "9"
 # Columns added to timed_messages after version 1; added to an older file on open (`_migrate`).
 # sim = 1: queued by a simulation run on a lead's own clock (piece 7a), so `reset_simulated` may remove it.
 _ADDED_COLUMNS = {"original_text": "TEXT", "rewrite_requested": "INTEGER NOT NULL DEFAULT 0", "rewrite_of": "INTEGER",
@@ -78,6 +82,21 @@ CALL_OUTCOMES = ("written", "ask_owner", "invalid", "refused", "failed", "model_
 
 TAG_CONFIDENCES = ("high", "medium", "low", "")      # '' = the "no signal" row, which claims nothing
 PROPOSAL_STATUSES = ("proposed", "accepted", "declined")
+# Piece T2 (docs/tag-change-plan.md, changes A and B).
+_TAG_SPECIFICS = {"days": "TEXT NOT NULL DEFAULT ''",            # "sat,sun": a tag that needs times; '' = any day
+                  "part_of_day": "TEXT NOT NULL DEFAULT ''",     # morning, afternoon, evening, any or ''
+                  "detail": "TEXT NOT NULL DEFAULT ''"}          # one short phrase in the model's words, checked by core/tags.py
+LEAD_STATUSES = ("satisfied", "neutral", "confused", "unhappy", "angry")    # no row = unknown: the customer wrote nothing
+_STATUS_COLUMNS = ("customer_id", "origin", "status", "open_complaint", "complaint_source", "evidence_message_id", "note",
+                   "last_message_id", "since", "set_at", "cleared_at")
+
+
+def status_in_force(rows):
+    """The status row that counts for a customer: the conversation's (simulated or typed) when there is
+    one, else the real one. None = unknown. A row the user cleared is returned too: check `cleared_at`."""
+    rows = list(rows or ())
+    talk = [r for r in rows if r["origin"] != "real"]
+    return (talk or rows or [None])[-1]
 
 
 class Refused(Exception):
@@ -193,9 +212,42 @@ CREATE TABLE IF NOT EXISTS lead_tags (              -- piece 6. One row per tag 
     evidence_message_id INTEGER,                    -- the snapshot message behind it; the text is never copied here
     origin TEXT NOT NULL CHECK (origin IN {ORIGINS}),
     note TEXT NOT NULL DEFAULT '',                  -- for no_signal: why (no thread, automatic messages only, the model found none)
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    days TEXT NOT NULL DEFAULT '',                  -- piece T2: the tag's specifics (see _TAG_SPECIFICS)
+    part_of_day TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS lead_tags_lead ON lead_tags (customer_id);
+CREATE TABLE IF NOT EXISTS lead_status (            -- piece T2. One row per customer and origin; no row = unknown
+    customer_id INTEGER NOT NULL,
+    origin TEXT NOT NULL CHECK (origin IN {ORIGINS}),
+    status TEXT NOT NULL CHECK (status IN {LEAD_STATUSES}),
+    open_complaint INTEGER NOT NULL DEFAULT 0 CHECK (open_complaint IN (0, 1)),
+    complaint_source TEXT NOT NULL DEFAULT '',      -- model, words (the scan in code), or both
+    evidence_message_id INTEGER,                    -- real: the snapshot message behind the status; the text is never copied here
+    note TEXT NOT NULL DEFAULT '',                  -- a conversation's status: "conversation message <id>"
+    last_message_id INTEGER,                        -- the newest customer message that was read for it
+    since INTEGER NOT NULL,                         -- when the message behind it was written
+    set_at INTEGER NOT NULL,
+    cleared_at INTEGER,                             -- the user cleared it; the next customer message sets it again
+    PRIMARY KEY (customer_id, origin)
+);
+CREATE TABLE IF NOT EXISTS lead_status_history (    -- a status row that was replaced
+    id INTEGER PRIMARY KEY,
+    customer_id INTEGER NOT NULL,
+    origin TEXT NOT NULL CHECK (origin IN {ORIGINS}),
+    status TEXT NOT NULL,
+    open_complaint INTEGER NOT NULL DEFAULT 0,
+    complaint_source TEXT NOT NULL DEFAULT '',
+    evidence_message_id INTEGER,
+    note TEXT NOT NULL DEFAULT '',
+    last_message_id INTEGER,
+    since INTEGER NOT NULL,
+    set_at INTEGER NOT NULL,
+    cleared_at INTEGER,
+    replaced_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lead_status_history_lead ON lead_status_history (customer_id);
 CREATE TABLE IF NOT EXISTS tag_proposals (          -- a tag that is not on the list yet; applies only after the user accepts
     id INTEGER PRIMARY KEY,
     customer_id INTEGER NOT NULL,
@@ -270,6 +322,10 @@ class Ledger:
             self.con.execute("ALTER TABLE conversations ADD COLUMN paused INTEGER NOT NULL DEFAULT 0")
         if "cache_write_tokens" not in {r[1] for r in self.con.execute("PRAGMA table_info(model_calls)")}:
             self.con.execute("ALTER TABLE model_calls ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0")
+        have = {r[1] for r in self.con.execute("PRAGMA table_info(lead_tags)")}                       # piece T2
+        for name, kind in _TAG_SPECIFICS.items():
+            if name not in have:
+                self.con.execute(f"ALTER TABLE lead_tags ADD COLUMN {name} {kind}")
         self.con.execute("INSERT INTO meta VALUES ('schema_version', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                          (SCHEMA_VERSION,))
 
@@ -505,20 +561,76 @@ class Ledger:
         return out
 
     def set_tags(self, customer_id, tags, origin="real", note="") -> int:
-        """Replace this lead's tags of one origin. tags = [{"tag", "confidence", "evidence_message_id"}];
+        """Replace this lead's tags of one origin. tags = [{"tag", "confidence", "evidence_message_id"}, and
+        the specifics a tag may carry (piece T2): "days" (a list), "part_of_day", "detail"];
         an empty list writes the one row `no_signal` with `note`. Rows of another origin are not touched,
         so a conversation's tags never overwrite the tags from real history (plan 1.9)."""
         now = int(time.time())
         self.con.execute("DELETE FROM lead_tags WHERE customer_id = ? AND origin = ?", (customer_id, origin))
         # note: for a conversation's tag, "conversation message <id>": its evidence is a row of the
         # conversation log, not a snapshot message, so evidence_message_id stays empty (piece 7a).
-        rows = [(customer_id, t["tag"], t.get("confidence") or "", t.get("evidence_message_id"), origin, t.get("note") or "", now)
+        rows = [(customer_id, t["tag"], t.get("confidence") or "", t.get("evidence_message_id"), origin, t.get("note") or "", now,
+                 ",".join(t.get("days") or ()), t.get("part_of_day") or "", t.get("detail") or "")
                 for t in tags]
-        rows = rows or [(customer_id, "no_signal", "", None, origin, note, now)]
-        self.con.executemany("INSERT INTO lead_tags (customer_id, tag, confidence, evidence_message_id, origin, note, created_at) "
-                             "VALUES (?,?,?,?,?,?,?)", rows)
+        rows = rows or [(customer_id, "no_signal", "", None, origin, note, now, "", "", "")]
+        self.con.executemany("INSERT INTO lead_tags (customer_id, tag, confidence, evidence_message_id, origin, note, created_at, "
+                             "days, part_of_day, detail) VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
         self._wrote()
         return len(rows)
+
+    # ── one status per customer (piece T2; docs/tag-change-plan.md, change B) ──
+    def statuses(self, origins=None) -> dict:
+        """{customer_id: [status row, ...]}: at most one real row and one conversation row each."""
+        out = {}
+        for r in self.con.execute("SELECT * FROM lead_status ORDER BY customer_id, origin = 'real' DESC"):
+            if origins is None or r["origin"] in origins:
+                out.setdefault(r["customer_id"], []).append(dict(r))
+        return out
+
+    def lead_status(self, customer_id):
+        """The status row in force for this customer (`status_in_force`), or None = unknown."""
+        return status_in_force(self.statuses().get(customer_id))
+
+    def status_history(self, customer_id) -> list:
+        return [dict(r) for r in self.con.execute("SELECT * FROM lead_status_history WHERE customer_id = ? ORDER BY id", (customer_id,))]
+
+    def set_lead_status(self, customer_id, status, origin="real", open_complaint=False, evidence_message_id=None, note="",
+                   last_message_id=None, since=None, complaint_source="") -> bool:
+        """Replace this customer's status of one side: the real row, or the conversation row (simulated and
+        typed are one side). The row it replaces goes to the history. A conversation's status never
+        replaces the real one. Returns False, and changes nothing, when the user cleared the status and no
+        newer customer message has been read since (a status does not come back from the same messages)."""
+        if status not in LEAD_STATUSES:
+            raise ValueError("not a status")
+        side = ("real",) if origin == "real" else BOOKING_ORIGINS
+        marks = ",".join("?" * len(side))
+        old = [dict(r) for r in self.con.execute(f"SELECT * FROM lead_status WHERE customer_id = ? AND origin IN ({marks})",
+                                                 (customer_id, *side))]
+        if any(r["cleared_at"] and last_message_id is not None and r["last_message_id"] == last_message_id for r in old):
+            return False
+        now = int(time.time())
+        since = now if since is None else int(since)
+        for r in old:
+            if origin != "real" and not r["cleared_at"] and (r["status"], bool(r["open_complaint"])) == (status, bool(open_complaint)):
+                since = min(since, r["since"])          # the same status, one message later: it began earlier
+            self.con.execute(f"INSERT INTO lead_status_history ({', '.join(_STATUS_COLUMNS)}, replaced_at) "
+                             f"VALUES ({','.join('?' * len(_STATUS_COLUMNS))}, ?)", (*(r[c] for c in _STATUS_COLUMNS), now))
+        self.con.execute(f"DELETE FROM lead_status WHERE customer_id = ? AND origin IN ({marks})", (customer_id, *side))
+        self.con.execute(f"INSERT INTO lead_status ({', '.join(_STATUS_COLUMNS)}) VALUES ({','.join('?' * len(_STATUS_COLUMNS))})",
+                         (customer_id, origin, status, int(bool(open_complaint)), complaint_source if open_complaint else "",
+                          evidence_message_id, note, last_message_id, since, now, None))
+        self._wrote()
+        return True
+
+    def clear_lead_status(self, customer_id, at=None) -> int:
+        """The user clears this customer's status and complaint flag (their decision, 2026-12-22: a status
+        does not wear off, the user can clear it). The rows stay, marked; the next customer message sets a
+        status again. Returns how many rows were cleared."""
+        cur = self.con.execute("UPDATE lead_status SET cleared_at = ? WHERE customer_id = ? AND cleared_at IS NULL",
+                               (int(time.time()) if at is None else int(at), customer_id))
+        if cur.rowcount:
+            self._wrote()
+        return cur.rowcount
 
     def add_tag_proposal(self, customer_id, key, label, description="", confidence="", evidence_message_id=None,
                          origin="real") -> int:
@@ -686,7 +798,7 @@ class Ledger:
         the tag list, the model log and the lead tokens are not touched.
         """
         for table in ("lead_events", "guardrail_hits", "bookings", "lead_tags", "tag_proposals", "conversation_messages",
-                      "conversations"):
+                      "conversations", "lead_status", "lead_status_history"):       # a real status, cleared or not, stays
             self.con.execute(f"DELETE FROM {table} WHERE origin IN ('simulated', 'typed')")
         self.con.execute("DELETE FROM lead_clock")
         self.con.execute("DELETE FROM message_actions WHERE actor <> ?", (ACTOR_USER,))

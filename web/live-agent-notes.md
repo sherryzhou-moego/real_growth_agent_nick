@@ -185,6 +185,21 @@ Search `index.html` for `piece T1` (2 marked places). Details: `../docs/handover
 
 The lead drawer's "message behind a tag" now shows the cleaned text (`core/textclean.py`); the page code did not change for it.
 
+## Piece T2 (December 22, 2026): specifics on a tag, and the status row
+
+Search `index.html` for `piece T2` (2 marked places) and `liveStatusHtml`. Details: `../docs/handover/piece-t2-handover.md`. No new CSS: the rows reuse the `lt-` classes of piece 6.
+
+| What | How |
+|---|---|
+| Specifics on a chip | `liveTagsHtml(l)`: a tag with specifics reads "Limited times: Sat, morning" or "Special requests: no shaving" (`tag.specifics`, built by the server). A tag that needs specifics and has none says "specifics missing" beside its confidence (`tag.specifics_missing`). A click still opens the message behind the tag |
+| The data, tags | `state.json` → `leads[].tags[]` gained `days` (a list of `mon` to `sun`), `part_of_day`, `detail`, `needs`, `specifics`, `specifics_missing`. The server masks `detail` and `specifics`; the page puts them through `esc()` |
+| The status row | `liveStatusHtml(l)`, drawn by `liveTagsHtml` above "Lead tags". A chip with the status (green satisfied, grey neutral, slate confused, amber unhappy, red angry), a red chip "Open complaint" when the flag is set, then "since <date> · <origin>". Opened: the message behind the status, whether the complaint was read by the model or found by the word scan, and the button "Clear status" |
+| The data, status | `state.json` → `leads[].status`: `null` = unknown (shown as "Unknown · the customer has written nothing", or "not tagged yet"); else `{ key, label, origin, open_complaint, complaint_source, since_local, set_local, cleared, cleared_local, evidence }`, `evidence` being `{ text, from, at_local }` or `null`. The label comes from `tags.yaml` (`statuses`); the page drops a leading "Status: " because the row is already named "Status" |
+| Clear | The button carries `data-lcdo="clear-status:<lead id>"`, so the existing chat handler posts `POST /api/leads/<id>/clear-status` with `{}` (`liveChatPost`). A local row only; no model, nobody contacted. Afterwards the row reads "Cleared by you on <date> · it was <status>"; the next customer message sets a status again, a re-run of `tags --run --again` on the same messages does not |
+| Counts | Top-level `tags` in `state.json` gained `statuses`, `open_complaints`, `statuses_cleared`, `specifics`, `tags_without_action`, `tags_with_rule`. Not shown in the page yet |
+
+Not in the page: setting or correcting a status by hand (after piece 8), the status history, the tags' actions and rules (piece T3 uses them), editing `tags.yaml`.
+
 ## Preview
 
 `python -m runtime serve` from `growth-agent-runtime/`, then `http://127.0.0.1:8775/`. A `serve` started before a code change still runs the old code (the page is read from disk, the server is not): restart it. From Claude Code: the `growth-agent-web` entry in `../../.claude/launch.json` runs the same command.
