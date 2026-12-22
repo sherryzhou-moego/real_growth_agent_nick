@@ -23,6 +23,7 @@ When you add a document: open it with one "Read this when ..." sentence under th
 | `docs/handover/piece-2b-handover.md` | Read this when you change the local server, `state.json` or how the page shows real leads (piece 2b), or when you start piece 3a. |
 | `docs/handover/piece-3a-handover.md` | Read this when you change the playbook or rules files, the ledger, a guardrail or the plan command (piece 3a), or when you start piece 3b. |
 | `docs/handover/piece-3b-handover.md` | Read this when you change how a draft is approved, edited, rejected or commented on, the server's write endpoints or the shop's memory file (piece 3b), or when you start piece 4 or piece 5. |
+| `docs/handover/piece-4-handover.md` | Read this when you change how open slots are computed, the backtest, local bookings, the double-booking guardrail or the Schedule page (piece 4), or when you start piece 7a, which books from a conversation. |
 | `docs/handover/lead-definition-finding.md` | Read this when you need the history of how "lead" and "booked" were defined and matched to the demo's numbers; the definitions in force are at the top of `growth-agent-runtime/core/leads.py`. |
 | `docs/handover/services-research-handover.md` | Read this when you need the short version of the services research (row filters, traps, key counts) without opening the full `growth-agent-runtime/docs/services-research.md`. |
 | **`knowledge/`: what the agent knows that is not about one shop** | |

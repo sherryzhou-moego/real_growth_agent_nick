@@ -21,7 +21,7 @@ Everything the project needs is here, so the folder can be handed over as one pi
 
 The only thing it uses from outside is `../tools/rsq.sh`, the read-only Redshift script, and only `snapshot` needs it.
 
-## What exists now (pieces 1, 2a, 2b, 3a and 3b of the plan)
+## What exists now (pieces 1, 2a, 2b, 3a, 3b and 4 of the plan)
 
 | Part | What it does |
 |---|---|
@@ -36,9 +36,11 @@ The only thing it uses from outside is `../tools/rsq.sh`, the read-only Redshift
 | `plan` (3a) | Works out each lead's next step, runs the guardrails, and queues one draft for every lead that is due. Prints what was queued and what each guardrail blocked, as counts. **A draft is a row in a local file: nothing is sent** |
 | Approval (3b) | In the page, a waiting draft can be approved, edited and approved, rejected with a reason, or sent back with a comment asking for a rewrite. Each action is a row in the ledger (who, when, the note, the text before and after). The guardrails run again before an approval. **An approved message is delivered nowhere**: it stays in the ledger as `approved` until the customer simulator exists |
 | Memory (3b) | `shops/liberty-dog-spa/memory/feedback.jsonl`: the user's edits, rejection reasons and comments, one per line, with placeholders in place of names and no phone or email. The model reads it from piece 5; the Memory page shows it |
-| `serve` | The local server for the page, on 127.0.0.1 only. It rebuilds `leads.json`, runs `plan`, writes `data/liberty-dog-spa/state.json`, then serves `web/` and the page's data. Its only write requests are the four approval actions, accepted from its own page only. It sends nothing |
+| `slots` (4) | Computes the open first-visit times of the next 14 days from the snapshot: staff availability inside the shop's hours, minus booked services and calendar blocks that are not cancelled, minus the local bookings. Prints them by day and staff, then the backtest: how many real booked services start inside the computed availability (pass mark 95%; on the current snapshot 96.9%, so slots are "verified"). It writes nothing |
+| Bookings (4) | A booking is a row in the ledger, marked `simulated` or `typed`, never `real`, and nothing is written to MoeGo. **The same slot cannot be booked twice**: a guardrail checks every booking against the computed open slots and the ledger refuses an overlap. Today a booking is a test made by hand (the Schedule page, or `slots --book`); the agent books from a conversation in a later piece |
+| `serve` | The local server for the page, on 127.0.0.1 only. It rebuilds `leads.json`, runs `plan`, writes `data/liberty-dog-spa/state.json`, then serves `web/` and the page's data. Its only write requests are the four approval actions and the two booking actions (book a test, cancel), accepted from its own page only. It sends nothing |
 | Page | `web/index.html`: the local page, copied from the Nick demo `01-main`. Local only, never published. It shows the real leads the agent works on, their states and counts, and the date the data is from. What was changed: `web/live-agent-notes.md` |
-| Tests | 110 tests: the SELECT-only rule, the company scope, the lead definitions, the page's data (`state.json`), the local server, every guardrail (allowed and blocked), the ledger, the plan, and every approval action and endpoint with its refusals |
+| Tests | 150 tests: the SELECT-only rule, the company scope, the lead definitions, the page's data (`state.json`), the local server, every guardrail (allowed and blocked), the ledger, the plan, every approval action and endpoint with its refusals, and open slots, the backtest, bookings and the double-booking guardrail |
 
 No model is called in these pieces. Nothing pulls from Redshift on its own: to see newer data, run `snapshot` again by hand.
 
@@ -52,6 +54,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # first tim
 .venv/bin/python -m runtime check
 .venv/bin/python -m runtime leads --monitor
 .venv/bin/python -m runtime plan
+.venv/bin/python -m runtime slots --days 14
 .venv/bin/python -m runtime serve
 .venv/bin/python -m unittest discover -s tests
 ```
@@ -61,6 +64,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # first tim
 - If it fails with an SSO or token error, run `aws sso login --profile moego` and try again.
 - `leads --monitor --all` lists every lead that has not booked, not only the ones the agent works on. Leads are shown by id only.
 - `plan --dry-run` shows what `plan` would queue and writes nothing. Running `plan` twice queues nothing new. The wording of a draft is a fixed placeholder for now (`shops/liberty-dog-spa/playbooks/new-lead-templates.yaml`); the model writes the real text in a later piece.
+- `slots --days 14` lists open times for the service named in `shops/liberty-dog-spa/rules.yaml` (`booking.list_service`, a default); `--service bath_s` picks another service from `services.yaml`. `slots --book STAFF_ID@2026-12-29T13:00` makes a local test booking of an open time (add `--lead CUSTOMER_ID` to make it for a lead), and `slots --cancel BOOKING_ID` cancels one. The staff ids are in the list `slots` prints.
 
 ## The page
 
@@ -77,6 +81,9 @@ Start it with `.venv/bin/python -m runtime serve` and open `http://127.0.0.1:877
 | The Done tab and the "Opted out" number: leads closed without a booking | Real rows for a real STOP reply; marked "simulated" or "typed" otherwise |
 | Dashboard, "Needs you": the drafts waiting for your approval, each with Approve, Edit, Ask for a rewrite and Reject. The same four buttons are under the draft in the lead's drawer | The ledger |
 | Memory: your edits, rejection reasons and comments | The shop's memory file |
+| Schedule: the bookings made in this test (day, time, groomer, pet, lead, service, where it came from, origin), then the open first-visit times by day and groomer, with the backtest result | The ledger and the snapshot |
+
+A test booking on the Schedule page: click an open time, choose a lead or "no lead", then "Book as a test". The booking appears in the table marked "typed", and that time is no longer offered. "Cancel" frees it again. A test booking for a lead shows that lead as booked (typed) and ends its follow-up, so a waiting draft of that lead is withdrawn; the real numbers do not change. The shop's real appointments are never listed, only counted per day.
 
 Approving a draft:
 

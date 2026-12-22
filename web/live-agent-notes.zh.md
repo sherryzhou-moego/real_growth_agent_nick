@@ -19,7 +19,7 @@
 | Welcome、Scan、Findings | 脚本末尾的 `liveStart()` 替换了启动代码：phase 为 `ready`，线索任务从第 0 周起打开，`setupDone` 为 true。`?step=` 被忽略；`?view=` 仍可打开没隐藏的页面 | 启动时重新调用 `jumpToStep()` |
 | 步骤条的圆点和文字、“+ New Autopilot” | 同一条 CSS。Speed up 保留 | 去掉对应选择器 |
 | Dashboard 上“还有 N 个任务待打开”这一格 | 只数 `shownDaily()`，数量为 0 时不显示 | 无 |
-| Schedule 的全年分析 | `PLUS_PAGES.schedule` 指向 `renderScheduleLive()`（标签保留，显示空状态）。`renderSchedule()` 没动。第 4 块在这里放预约状态页 | 把 `schedule` 指回 `renderSchedule` |
+| Schedule 的全年分析 | `PLUS_PAGES.schedule` 指向 `renderScheduleLive()`，从第 4 块起它画的是预约状态页（`liveSchedule`，见下）。`renderSchedule()` 没动 | 把 `schedule` 指回 `renderSchedule` |
 
 “What it can do” 不在方案的隐藏清单里。隐藏它是因为上面每一行都会跳到某个 demo 步骤，那一步会打开全部五个任务并进入被隐藏的页面。
 
@@ -103,6 +103,21 @@
 已批准的消息显示为 "Approved · not delivered"：第 7a 块之前没有顾客模拟器，而且任何时候都不会真的发送。
 
 仍是演示自己的内容：Ask 聊天、任务的流程图、步骤、文案和设置，Dashboard 上的 "Passed on to you"。
+
+## 第 4 块（2026 年 12 月 22 日）：Schedule 页
+
+Schedule 标签现在是预约状态页。它的数据是 `state.json` → `schedule`（`core/state.py`、`core/slots.py`；见 `../docs/handover/piece-4-handover.md`）。它通过两个请求写入：`POST /api/bookings` 和 `POST /api/bookings/<id>/cancel`（`core/serve.py`、`core/bookings.py`）。在 `index.html` 里搜 `piece 4`（7 行标记）和下面这些名字。CSS 类以 `ls-` 开头，在 `<style>` 块的末尾。
+
+| 什么 | 怎么做的 |
+|---|---|
+| 页面 | `liveSchedule(el)`，由 `renderScheduleLive` 调用。两张卡片：预约表，然后是首次到店的空档。`schedule.available` 为 false 时改为显示 `schedule.why` |
+| 预约表 | `schedule.bookings` 每项一行：日期、时间、美容师和岗位、宠物、线索、服务、来源、origin。有效的在前，已取消的变灰并带 "cancelled" 标签。点线索的名字打开它的抽屉（`data-lawho`，和 "Needs you" 里一样）。空档没有通过验证的预约带 "slot unverified" 标签（`lsUnverified`） |
+| 空档 | `schedule.days` 每天一块，每位员工一行，每个开始时间一个按钮（`data-lspick="staff:day:minute"`）。每天还写着店铺当天有多少真实预约服务，只是个数量。卡片标题处显示 "verified" 或 "slot unverified"，以及回测数字 |
+| 选一个时间 | `LIVE.sched = { pick, lead, busy, note }`。点击设置 `pick`；确认条（`#lsConfirm`，吸顶）显示时间、员工、服务和一个线索下拉框（`data-lslead`；它的值由一个 `change` 监听器存在 `LIVE.sched.lead` 里，所以重画不会丢） |
+| 预约和取消 | `liveBookSend()` 和 Cancel 按钮都调用 `liveBookPost(url, body)`：发 JSON，然后马上调用 `liveFetch()`。被拒绝时原因显示在预约卡片顶部（`LIVE.sched.note`）；如果是护栏拒绝了这个时间，已选的时间会被清掉 |
+| 时间 | `lsT(minutes)` 把从零点起的分钟数变成 "2:30 PM"。这是店铺时间里一天之内的分钟数，不是页面时钟那种从周一算起的分钟数 |
+
+测试预约标 "typed"。页面从不列出店铺的真实预约。所用的服务是 `schedule.service` 指的那个（`rules.yaml` 的 `booking.list_service`）：页面还没有选服务的控件。
 
 ## 预览
 

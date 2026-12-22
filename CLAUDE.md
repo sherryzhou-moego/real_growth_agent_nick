@@ -36,6 +36,7 @@ From this folder, with the virtual environment (`python3 -m venv .venv && .venv/
 .venv/bin/python -m runtime check               # compare the snapshot with the data inventory (counts only)
 .venv/bin/python -m runtime leads --monitor     # lead funnel and open leads by state; writes data/<shop>/leads.json
 .venv/bin/python -m runtime plan                # queue one draft per due lead and print counts; --dry-run writes nothing
+.venv/bin/python -m runtime slots --days 14     # open first-visit times and the backtest, from the snapshot (--service KEY; --book, --cancel: local test bookings)
 .venv/bin/python -m runtime serve               # the page on http://127.0.0.1:8775/ (runs plan first; --port N, --no-rebuild)
 .venv/bin/python -m unittest discover -s tests  # tests; they never touch Redshift or a model
 ```
@@ -55,9 +56,12 @@ core/         code
   shop.py, db.py, queries.py, snapshot.py, check.py    shop config, the Redshift door, the pull
   leads.py      lead definitions, states, funnel (reads the snapshot only)
   content.py    loads the shop's playbook, rules and templates
+  catalog.py    loads the shop's services.yaml: a service's length and who may perform it
   guardrails.py every guardrail
-  ledger.py     state.sqlite: timed messages, the user's actions on them, events, suppression list
+  ledger.py     state.sqlite: timed messages, the user's actions on them, events, suppression list, bookings
   planner.py    `plan`: which lead is due which step
+  slots.py      `slots`: open slots computed from the snapshot, and the backtest
+  bookings.py   book and cancel a local booking (simulated or typed, never real); runs the guardrails
   approval.py   approve, edit, reject, comment on a waiting draft; runs the guardrails again
   memory.py     shops/<shop>/memory/feedback.jsonl: the user's edits, reasons and comments, scrubbed
   state.py      builds state.json, what the page reads

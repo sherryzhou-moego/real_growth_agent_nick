@@ -10,6 +10,9 @@ Tables (piece 3a; later pieces add the conversation log, bookings, tags and prop
                    The opt_out rows are the local suppression list
   guardrail_hits   every time a guardrail blocked a lead or a message, by run
   runs             one row per run of a command that wrote here
+  bookings         local bookings (piece 4): staff, day, start and end, service, origin. Simulated or
+                   typed only, never real: the shop's real appointments are read from the snapshot.
+                   Two live bookings of one staff member never overlap
   lead_clock       a lead's own clock, once code has advanced it (plan 1.4); absent = the as-of time
   meta             schema version and the snapshot this ledger belongs to
 
@@ -43,13 +46,15 @@ ACTIONS = ("approve", "edit", "reject", "comment")      # what the user can do w
 ACTOR_USER = "user"
 USER_REJECT = "user: "                 # prefix of timed_messages.reason when the user rejected a draft
 REWRITTEN = "rewritten: "              # prefix when a rewrite replaced it (piece 5 writes the new draft)
-SCHEMA_VERSION = "2"
+BOOKING_ORIGINS = ("simulated", "typed")  # a local booking is never real
+BOOKING_STATUSES = ("booked", "cancelled")
+SCHEMA_VERSION = "3"
 # Columns added to timed_messages after version 1; added to an older file on open (`_migrate`).
 _ADDED_COLUMNS = {"original_text": "TEXT", "rewrite_requested": "INTEGER NOT NULL DEFAULT 0", "rewrite_of": "INTEGER"}
 
 
 class Refused(Exception):
-    """An action on a timed message that the ledger does not allow. `why` is a short code."""
+    """An action on a timed message or a booking that the ledger does not allow. `why` is a short code."""
     def __init__(self, why, message):
         super().__init__(message)
         self.why = why
@@ -112,6 +117,24 @@ CREATE TABLE IF NOT EXISTS guardrail_hits (
     origin TEXT NOT NULL CHECK (origin IN {ORIGINS}),
     at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bookings (
+    id INTEGER PRIMARY KEY,
+    customer_id INTEGER,                            -- the lead; NULL = a test booking for nobody
+    staff_id INTEGER NOT NULL,
+    service_key TEXT NOT NULL,                      -- a key of the shop's services.yaml
+    day TEXT NOT NULL,                              -- shop date, YYYY-MM-DD
+    start_min INTEGER NOT NULL,                     -- minutes from midnight, shop time
+    end_min INTEGER NOT NULL CHECK (end_min > start_min),
+    start_at INTEGER NOT NULL,                      -- the same start as epoch seconds
+    status TEXT NOT NULL DEFAULT 'booked' CHECK (status IN {BOOKING_STATUSES}),
+    origin TEXT NOT NULL CHECK (origin IN {BOOKING_ORIGINS}),
+    source TEXT NOT NULL DEFAULT '',                -- where it came from: a conversation, a test from the page, ...
+    slot_verified INTEGER NOT NULL DEFAULT 0,       -- 1 = the slot backtest passed when it was booked
+    event_id INTEGER,                               -- the lead_events row (kind booking) written with it
+    created_at INTEGER NOT NULL,
+    cancelled_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS bookings_staff_day ON bookings (staff_id, day);
 CREATE TABLE IF NOT EXISTS lead_clock (customer_id INTEGER PRIMARY KEY, now INTEGER NOT NULL);
 """
 
@@ -192,6 +215,16 @@ class Ledger:
         for cid, origin in self.con.execute("SELECT customer_id, origin FROM lead_events WHERE kind = 'opt_out'"):
             out.setdefault(cid, set()).add(origin)
         return out
+
+    def bookings(self, statuses=None) -> list:
+        sql, args = "SELECT * FROM bookings", []
+        if statuses:
+            sql, args = sql + f" WHERE status IN ({','.join('?' * len(statuses))})", list(statuses)
+        return [dict(r) for r in self.con.execute(sql + " ORDER BY start_at, id", args)]
+
+    def booking(self, booking_id):
+        row = self.con.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+        return dict(row) if row else None
 
     def clock(self, customer_id, default):
         row = self.con.execute("SELECT now FROM lead_clock WHERE customer_id = ?", (customer_id,)).fetchone()
@@ -308,6 +341,52 @@ class Ledger:
                          (run_id, customer_id, step, guardrail, reason, origin, int(time.time())))
         self._wrote()
 
+    def add_booking(self, staff_id, day, start_min, end_min, start_at, service_key, origin, customer_id=None,
+                    source="", slot_verified=False, at=None) -> dict:
+        """A local booking that takes its slot. Returns the row.
+
+        The same slot cannot be booked twice: the INSERT itself refuses a time that overlaps a live
+        booking of that staff member on that day, so two requests at once cannot both get it. The
+        caller checks the slot against the computed open slots first (core/bookings.py runs the
+        `double_booking` guardrail); this is the last line, inside the database.
+        A booking for a lead also writes a `booking` lead event of the same origin, so the lead shows
+        as booked in the simulation. Never `real`, and nothing is written to MoeGo.
+        """
+        if origin not in BOOKING_ORIGINS:
+            raise Refused("bad_origin", "a local booking is simulated or typed, never real")
+        now = int(time.time() if at is None else at)
+        cur = self.con.execute(
+            "INSERT INTO bookings (customer_id, staff_id, service_key, day, start_min, end_min, start_at, origin, source, "
+            "slot_verified, created_at) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM bookings "
+            "WHERE status = 'booked' AND staff_id = ? AND day = ? AND start_min < ? AND end_min > ?)",
+            (customer_id, staff_id, service_key, day, int(start_min), int(end_min), int(start_at), origin, source,
+             int(bool(slot_verified)), now, staff_id, day, int(end_min), int(start_min)))
+        if cur.rowcount != 1:
+            self.con.rollback()
+            raise Refused("slot_taken", "this time is already booked")
+        booking_id = cur.lastrowid
+        if customer_id is not None:
+            ev = self.con.execute("INSERT INTO lead_events (customer_id, kind, origin, at, reason) VALUES (?,?,?,?,?)",
+                                  (customer_id, "booking", origin, now, f"booking {booking_id}"))
+            self.con.execute("UPDATE bookings SET event_id = ? WHERE id = ?", (ev.lastrowid, booking_id))
+        self._wrote()
+        return self.booking(booking_id)
+
+    def cancel_booking(self, booking_id, at=None) -> dict:
+        """Cancel a live local booking: its time is free again and its lead event is removed."""
+        row = self.booking(booking_id)
+        if row is None:
+            raise Refused("not_found", "no such booking")
+        cur = self.con.execute("UPDATE bookings SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND status = 'booked'",
+                               (int(time.time() if at is None else at), booking_id))
+        if cur.rowcount != 1:
+            self.con.rollback()
+            raise Refused("not_booked", "this booking is already cancelled")
+        if row["event_id"] is not None:
+            self.con.execute("DELETE FROM lead_events WHERE id = ? AND kind = 'booking'", (row["event_id"],))
+        self._wrote()
+        return self.booking(booking_id)
+
     def set_clock(self, customer_id, now):
         self.con.execute("INSERT INTO lead_clock VALUES (?, ?) ON CONFLICT (customer_id) DO UPDATE SET now = excluded.now",
                          (customer_id, int(now)))
@@ -315,7 +394,7 @@ class Ledger:
 
     def reset_simulated(self):
         """Clear simulated and typed rows and nothing else, so a run can be repeated (plan 1.6)."""
-        for table in ("timed_messages", "message_actions", "lead_events", "guardrail_hits"):
+        for table in ("timed_messages", "message_actions", "lead_events", "guardrail_hits", "bookings"):
             self.con.execute(f"DELETE FROM {table} WHERE origin IN ('simulated', 'typed')")
         self.con.execute("DELETE FROM lead_clock")
         self._wrote()

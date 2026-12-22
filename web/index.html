@@ -2288,6 +2288,29 @@
   .lm-text { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; line-height: 17px; color: var(--n-700); margin-top: 3px; }
   .lm-text b { color: var(--n-900); font-weight: 600; }
   .lm-empty { padding: 16px 18px; font-size: 13px; color: var(--n-600); }
+  /* ── 03-live-agent (piece 4): the Schedule page. The bookings table, the open times by day and staff, the confirm bar. ── */
+  .ls-card { margin-bottom: 14px; gap: 8px; }
+  .ls-card .panel-sub { margin: 0; }
+  .ls-wrap { overflow-x: auto; }
+  .ls-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 18px; }
+  .ls-table th { text-align: left; font-size: 11.5px; font-weight: 700; color: var(--n-600); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--n-300); white-space: nowrap; }
+  .ls-table td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--n-200); color: var(--n-900); vertical-align: middle; }
+  .ls-table small, .ls-who small { color: var(--n-600); font-size: 11.5px; }
+  .ls-table tr.ls-off td { color: var(--n-600); }
+  .ls-link { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--brand-600); cursor: pointer; text-decoration: underline; }
+  .ls-days { display: flex; flex-direction: column; }
+  .ls-day { padding: 10px 0; border-top: 1px solid var(--n-200); display: flex; flex-direction: column; gap: 6px; }
+  .ls-dayh { display: flex; align-items: baseline; gap: 10px; font-size: 13px; color: var(--n-900); }
+  .ls-dayh span, .ls-none { font-size: 12px; color: var(--n-600); }
+  .ls-staff { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; align-items: start; }
+  .ls-who { font-size: 12.5px; line-height: 26px; color: var(--n-800); }
+  .ls-times { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ls-t { border: 1px solid var(--n-300); background: var(--n-0); border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; line-height: 18px; color: var(--n-900); cursor: pointer; }
+  .ls-t:hover { border-color: var(--brand-600); }
+  .ls-t.on { background: var(--brand-600); border-color: var(--brand-600); color: var(--n-0); }
+  .ls-confirm { position: sticky; top: 8px; z-index: 2; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--brand-600); background: var(--n-0); font-size: 13px; color: var(--n-900); box-shadow: 0 4px 14px rgb(0 0 0 / 8%); }
+  .ls-for { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--n-700); }
+  .ls-for select { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--n-300); background: var(--n-0); color: var(--n-900); }
 </style>
 </head>
 <body>
@@ -2936,7 +2959,8 @@
   const LIVE_KEY = 'ap:lead:real';
   const LIVE_POLL_MS = 3000;
   const liveEmpty = () => ({ live: true, idle: 'No messages yet', listAll: true, people: [], events: [] });
-  const LIVE = { state: null, etag: null, error: null, data: liveEmpty(), act: null, flash: null };
+  const LIVE = { state: null, etag: null, error: null, data: liveEmpty(), act: null, flash: null,
+    sched: { pick: null, lead: '', busy: false, note: null } };      // piece 4: the Schedule page's picked open time
   const LIVE_SAY = { staff_text: ['Texted by your team', 'Your team · text'], auto_text: ['Automatic text from MoeGo', 'MoeGo automation · text'] };
   function liveEntry(l, e) {
     if (e.kind === 'created') return say('ok', `New lead · ${esc(l.source_label)}`, 'grey');
@@ -3147,6 +3171,79 @@
       </section>
     `;
   }
+  // 03-live-agent (piece 4): the Schedule page. Local bookings (state.json: schedule.bookings; simulated or typed, never real)
+  // and the open first-visit times computed from the snapshot (schedule.days). Picking a time and confirming makes a test
+  // booking (POST /api/bookings, origin typed); Cancel frees it (POST /api/bookings/<id>/cancel). Nothing is written to MoeGo.
+  const lsT = m => `${Math.floor(m / 60) % 12 || 12}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'AM' : 'PM'}`;
+  const lsUnverified = '<span class="tag danger" title="The slot backtest did not pass: under 95% of real booked services start inside the computed availability">slot unverified</span>';
+  function liveSchedule(el) {
+    const st = LIVE.state, sc = st ? st.schedule : null, ui = LIVE.sched;
+    const head = pageHead('Schedule', 'Bookings made here, and open first-visit times. Local rows only: nothing is written to MoeGo.', '');
+    if (!sc || !sc.available) {
+      el.innerHTML = `${head}<section class="px-card"><div class="px-h"><h2>${st ? 'Open times cannot be computed' : 'Schedule'}</h2></div><p class="panel-sub">${st ? esc(sc ? sc.why : '') : liveStatus()}</p></section>`;
+      return;
+    }
+    const staff = Object.fromEntries(sc.staff.map(s => [s.staff_id, s]));
+    const live = sc.bookings.filter(b => b.status === 'booked'), gone = sc.bookings.filter(b => b.status !== 'booked');
+    const bookRow = b => `
+        <tr class="${b.status === 'booked' ? '' : 'ls-off'}">
+          <td>${esc(b.day_label)}</td>
+          <td>${lsT(b.start_min)} to ${lsT(b.end_min)}</td>
+          <td>${esc(b.staff_first_name) || `Staff ${b.staff_id}`}${b.staff_role ? ` <small>${esc(b.staff_role)}</small>` : ''}</td>
+          <td>${b.pet ? esc(b.pet) : '<small>none</small>'}</td>
+          <td>${b.lead_id ? `<button class="ls-link" data-lawho="${esc(b.lead_id)}" type="button" title="Open this lead">${esc(b.first_name)}</button>` : '<small>no lead (test)</small>'}</td>
+          <td>${esc(b.service_name)}</td>
+          <td><small>${esc(b.source) || 'not recorded'}</small></td>
+          <td><span class="tag ${b.origin === 'typed' ? 'amber' : 'neutral'}">${esc(b.origin)}</span>${b.slot_verified ? '' : ` ${lsUnverified}`}${b.status === 'booked' ? '' : ' <span class="tag neutral">cancelled</span>'}</td>
+          <td>${b.status === 'booked' ? `<button class="btn btn-secondary btn-sm" data-lscancel="${b.id}" type="button"${ui.busy ? ' disabled' : ''}>Cancel</button>` : ''}</td>
+        </tr>`;
+    const pick = ui.pick, picked = (sid, day, m) => pick && pick.staff_id === sid && pick.day === day && pick.min === m;
+    const pickDay = pick ? sc.days.find(d => d.day === pick.day) : null;
+    const leadOpts = st.leads.filter(l => l.is_open).map(l => `<option value="${esc(l.id)}"${ui.lead === l.id ? ' selected' : ''}>${esc(l.first_name)}${l.pets.length ? ` · ${esc(l.pets[0].name)}` : ''}</option>`).join('');
+    const confirm = pick ? `
+        <div class="ls-confirm" id="lsConfirm">
+          <span><b>${esc(pickDay ? pickDay.label : pick.day)}, ${lsT(pick.min)} to ${lsT(pick.min + sc.service.duration)}</b> with ${esc((staff[pick.staff_id] || {}).first_name || `staff ${pick.staff_id}`)} · ${esc(sc.service.name)}</span>
+          <label class="ls-for">For <select data-lslead="1"${ui.busy ? ' disabled' : ''}><option value="">no lead (a plain test)</option>${leadOpts}</select></label>
+          <span class="la-btns"><button class="btn btn-primary btn-sm" data-lsbook="1" type="button"${ui.busy ? ' disabled' : ''}>${ui.busy ? 'Booking…' : 'Book as a test'}</button><button class="btn btn-secondary btn-sm" data-lsunpick="1" type="button"${ui.busy ? ' disabled' : ''}>Cancel</button></span>
+          <span class="la-hint">A test booking is a local row with origin “typed”. It takes this time, so the same time cannot be booked again. For a lead, the lead then shows as booked (typed) and its follow-up stops; the real numbers do not change.</span>
+        </div>` : '';
+    const dayBlock = d => `
+        <div class="ls-day">
+          <div class="ls-dayh"><b>${esc(d.label)}</b><span>${d.open} open · ${d.real_services} real appointment service${d.real_services === 1 ? '' : 's'} that day</span></div>
+          ${d.staff.length ? d.staff.map(s => `<div class="ls-staff"><span class="ls-who">${esc((staff[s.staff_id] || {}).first_name || `Staff ${s.staff_id}`)} <small>${esc((staff[s.staff_id] || {}).role || '')}</small></span><span class="ls-times">${s.starts.map(m => `<button class="ls-t${picked(s.staff_id, d.day, m) ? ' on' : ''}" data-lspick="${s.staff_id}:${d.day}:${m}" type="button">${lsT(m)}</button>`).join('')}</span></div>`).join('') : '<div class="ls-none">No open time</div>'}
+        </div>`;
+    const bt = sc.backtest, pct = x => `${(x * 100).toFixed(1)}%`;
+    el.innerHTML = `${head}
+      <section class="px-card ls-card">
+        <div class="px-h"><h2>Bookings · ${live.length}</h2><span class="ny-rule">Made in this test only · the shop's real appointments are not listed here</span></div>
+        ${ui.note ? `<div class="la"><span class="la-err" role="alert">${esc(ui.note)}</span></div>` : ''}
+        ${sc.bookings.length ? `<div class="ls-wrap"><table class="ls-table"><thead><tr><th>Day</th><th>Time</th><th>Groomer</th><th>Pet</th><th>Lead</th><th>Service</th><th>Source</th><th>Origin</th><th></th></tr></thead><tbody>${[...live, ...gone].map(bookRow).join('')}</tbody></table></div>`
+          : '<p class="panel-sub">No bookings yet. Pick an open time below to make a test booking; later the agent books here from a conversation.</p>'}
+      </section>
+      <section class="px-card ls-card">
+        <div class="px-h"><h2>Open first-visit times · ${sc.open}</h2><span>${sc.verified ? '<span class="tag success">verified</span>' : lsUnverified}</span></div>
+        <p class="panel-sub">Times that fit a ${esc(sc.service.name)} (${sc.service.duration} min), a start every ${sc.step} min, for the next ${sc.days_ahead} days from ${liveAsOf()}. Computed from the snapshot: staff availability inside the shop's hours, minus booked services and blocks that are not cancelled, minus the bookings above.</p>
+        <p class="panel-sub">Backtest: ${bt.inside.toLocaleString('en-US')} of ${bt.checked.toLocaleString('en-US')} real booked services (${esc(bt.from)} to ${esc(bt.to)}) start inside the computed staff availability: <b>${pct(bt.rate)}</b>, pass mark ${pct(bt.pass_mark)}. ${bt.passed ? 'Passed.' : 'Not passed: every slot and booking is marked “slot unverified”.'}</p>
+        ${confirm}
+        <div class="ls-days">${sc.days.map(dayBlock).join('')}</div>
+      </section>`;
+  }
+  async function liveBookPost(url, body) {
+    const ui = LIVE.sched;
+    if (ui.busy) return;
+    ui.busy = true; ui.note = null; render();
+    let answer = null, failed = null;
+    try {
+      const r = await fetch(url, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      answer = await r.json();
+    } catch (err) { failed = 'The server did not answer. Nothing was changed.'; }
+    ui.busy = false;
+    if (answer && answer.ok) ui.pick = null;
+    else { ui.note = failed || (answer && answer.error) || 'Not saved.'; if (answer && ['guardrail', 'slot_taken'].includes(answer.why)) ui.pick = null; }
+    await liveFetch();
+    render();
+  }
+  const liveBookSend = () => { const p = LIVE.sched.pick, sc = LIVE.state && LIVE.state.schedule; if (p && sc) liveBookPost('/api/bookings', { staff_id: p.staff_id, day: p.day, start_min: p.min, service_key: sc.service.key, ...(LIVE.sched.lead ? { lead_id: LIVE.sched.lead } : {}) }); };
   function liveApply(st) {
     LIVE.state = st;
     LIVE.data = { ...liveEmpty(), people: livePeople(st) };
@@ -9054,12 +9151,9 @@
     if ((t = hit('[data-capsee]'))) { canSee(t.dataset.capsee); return true; }
     return false;
   }
-  // 03-live-agent: the Schedule tab stays, with an empty state. The demo's year-long analysis (renderSchedule) is kept
-  // but not drawn; piece 4 puts the booking status page here. Point `schedule` back at renderSchedule to see the analysis.
-  function renderScheduleLive(el) {
-    el.innerHTML = `${pageHead('Schedule', 'Bookings made by Growth Agent, and open slots.', '')}
-      <section class="px-card"><div class="px-h"><h2>No bookings yet</h2></div><p class="panel-sub">Bookings will show here once the agent makes one.</p></section>`;
-  }
+  // 03-live-agent: the Schedule tab stays. The demo's year-long analysis (renderSchedule) is kept but not drawn; since
+  // piece 4 the tab is the booking status page (liveSchedule). Point `schedule` back at renderSchedule to see the analysis.
+  function renderScheduleLive(el) { liveSchedule(el); }      // piece 4: the booking status page
   const PLUS_PAGES = { reports: renderReports, business: renderBusiness, schedule: renderScheduleLive, clients: renderClients, insight: renderInsight, can: renderCan };
 
   /* ═══════════════════════════════════════════════════
@@ -9076,6 +9170,7 @@
     if (nav === 'reports') state.reportNew = false;
   }
 
+  document.addEventListener('change', e => { if (e.target.matches && e.target.matches('[data-lslead]')) LIVE.sched.lead = e.target.value; });      // piece 4: who the test booking is for
   document.addEventListener('click', e => {
     const hit = sel => e.target.closest(sel);
     let t;
@@ -9085,6 +9180,11 @@
     if ((t = hit('[data-laopen]'))) { const [id, mode] = t.dataset.laopen.split(':'); liveActOpen(Number(id), mode); return; }
     if ((t = hit('[data-lasend]'))) { if (LIVE.act) liveActSend(Number(t.dataset.lasend), LIVE.act.mode); return; }
     if (hit('[data-lacancel]')) { LIVE.act = null; render(); return; }
+    // 03-live-agent (piece 4): the Schedule page. Pick an open time, confirm it as a test booking, or cancel a booking.
+    if ((t = hit('[data-lspick]'))) { const [sid, day, m] = t.dataset.lspick.split(':'); LIVE.sched.pick = { staff_id: Number(sid), day, min: Number(m) }; LIVE.sched.note = null; render(); const c = document.getElementById('lsConfirm'); if (c) c.scrollIntoView({ block: 'nearest' }); return; }
+    if (hit('[data-lsunpick]')) { LIVE.sched.pick = null; render(); return; }
+    if (hit('[data-lsbook]')) { liveBookSend(); return; }
+    if ((t = hit('[data-lscancel]'))) { liveBookPost(`/api/bookings/${Number(t.dataset.lscancel)}/cancel`, {}); return; }
     if ((t = hit('[data-lawho]'))) {
       goTo('autopilot'); state.apFlow = 'lead';
       state.drawer = { key: LIVE_KEY, who: t.dataset.lawho, toggled: {} };

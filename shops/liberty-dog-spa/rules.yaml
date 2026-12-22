@@ -53,6 +53,16 @@ hand_off:
   # DEFAULT: what the customer is told at hand-off. No time promised, no number given.
   customer_line: "I'll pass this to the team at {shop_name} and they'll get back to you."
 
+# Slots and bookings (added by piece 4; read by core/slots.py). Open times are computed from the
+# snapshot: staff availability inside the shop's hours, minus booked services and blocks. How long
+# a service takes and who may perform it are in services.yaml (services, staff_rules).
+booking:
+  # DEFAULT: open times are offered on the half hour.
+  slot_step_minutes: 30
+  # DEFAULT: the service whose length is used when open times are listed without naming a service:
+  # the most booked first-visit service (services.yaml: first_visit, small dogs, groom).
+  list_service: groom_s
+
 # DEFAULT: groomers may be named by first name; a request for one is honoured when that groomer
 # has an open slot, otherwise the next open slot is offered. First used by pieces 5 and 7a.
 groomers:

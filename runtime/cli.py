@@ -69,7 +69,47 @@ def _add_plan(sub):
     p.set_defaults(func=run)
 
 
-COMMANDS = [_add_snapshot, _add_check, _add_leads, _add_plan, _add_serve]
+def _add_slots(sub):
+    p = sub.add_parser("slots", help="open first-visit times computed from the snapshot, and the backtest. "
+                                     "--book makes a local test booking; nothing is written to MoeGo")
+    p.add_argument("--days", type=int, default=14, help="days ahead, 1 to 14 (default: %(default)s)")
+    p.add_argument("--service", help="a service key of services.yaml (default: rules.yaml booking.list_service)")
+    p.add_argument("--book", metavar="STAFF_ID@YYYY-MM-DDTHH:MM", help="make a local test booking of that open time "
+                                                                       "(origin typed, never real)")
+    p.add_argument("--lead", type=int, metavar="CUSTOMER_ID", help="with --book: the lead the test booking is for")
+    p.add_argument("--cancel", type=int, metavar="BOOKING_ID", help="cancel a local booking")
+
+    def run(args):
+        from core import bookings, slots
+        shop = load_shop(args.shop)
+        if args.book or args.cancel is not None:
+            try:
+                if args.cancel is not None:
+                    done = bookings.cancel(shop, args.cancel)
+                else:
+                    from datetime import datetime
+                    from core import content
+                    try:
+                        staff, when = args.book.split("@", 1)
+                        staff, when = int(staff), datetime.strptime(when, "%Y-%m-%dT%H:%M")
+                    except ValueError:
+                        raise SystemExit("--book takes STAFF_ID@YYYY-MM-DDTHH:MM, for example 123@2026-12-23T10:00")
+                    service = args.service or slots.booking_rules(content.load(shop).rules)["list_service"]
+                    done = bookings.book(shop, staff, when.strftime("%Y-%m-%d"), when.hour * 60 + when.minute, service,
+                                         customer_id=args.lead, origin="typed", source="test booking, command line")
+            except bookings.Refused as err:
+                raise SystemExit(err.message)
+            b = done["booking"]
+            print(f"Booking {b['id']}: {b['status']}, origin {b['origin']}, staff {b['staff_id']}, {b['day']} "
+                  f"{slots.hhmm(b['start_min'])} to {slots.hhmm(b['end_min'])}, {b['service_key']}"
+                  f"{'' if b['slot_verified'] else ', slot unverified'}. Local row only; nothing is written to MoeGo.")
+            return 0
+        return slots.run(shop, days=args.days, service_key=args.service)
+
+    p.set_defaults(func=run)
+
+
+COMMANDS = [_add_snapshot, _add_check, _add_leads, _add_plan, _add_slots, _add_serve]
 
 
 def main(argv=None):

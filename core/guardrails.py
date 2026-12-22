@@ -21,9 +21,16 @@ A check returns a list of `Block`; an empty list means allowed. Each block names
   conversation  a reply is allowed at any hour unless the lead opted out; at 8 turns the lead is
                 handed off (`check_reply`; first used by piece 7a)
 
-Not here yet, because what they check does not exist yet: no double booking (piece 4, needs open
-slots), catalog only (piece 7a, needs quotes and bookings), outgoing check (piece 5, needs model
-requests).
+  double_booking  a local booking must fit a computed open slot and takes it (`check_booking`,
+                piece 4). The open slots are computed in core/slots.py from appointments that are
+                not cancelled; the ledger repeats the check inside its INSERT (Ledger.add_booking)
+  catalog       the booking half only (`check_booking`): the service must be in the shop's catalog
+                and the staff member's role must be one that performs it, so a groom is never
+                booked with a bather. The price half (a quoted price equals a catalog price) is
+                piece 7a's, when there are quotes
+
+Not here yet, because what they check does not exist yet: the price half of catalog only (piece 7a,
+needs quotes), outgoing check (piece 5, needs model requests).
 """
 import re
 from dataclasses import dataclass
@@ -171,8 +178,35 @@ def check_reply(lead, turns, suppressed=(), state=None):
     return blocks, ("hand_off" if not blocks and turns >= MAX_TURNS else None)
 
 
+def check_booking(booking, free, service=None, staff_role=None, roles=(), lead=None, suppressed=()) -> list:
+    """A local booking (plan 1.7: no double booking, and the booking half of catalog only).
+
+    booking     {"start_min", "end_min"}: minutes from midnight on the booking's day, shop time
+    free        that staff member's free stretches on that day, [(start, end)], as core/slots.py
+                computes them: availability inside shop hours, minus real booked services and blocks
+                that are not cancelled, minus the live local bookings, and nothing before the clock
+    service     the catalog's entry for the booking's service key, None when the key is not in it
+    staff_role  the staff member's role; roles: the roles the catalog lets perform that service
+    lead        the lead's entry when the booking is for a lead; an opted-out lead gets no booking
+    """
+    blocks = []
+    if service is None:
+        blocks.append(Block("catalog", "unknown_service"))
+    elif staff_role not in roles:
+        blocks.append(Block("catalog", "staff_cannot_perform"))
+    start, end = booking["start_min"], booking["end_min"]
+    if not (end > start and any(s <= start and end <= e for s, e in free)):
+        blocks.append(Block("double_booking", "slot_not_open"))
+    if lead is not None or suppressed:
+        blocks += [Block("opt_out", r) for r in opt_out_reasons(lead, suppressed)]
+    return blocks
+
+
 # How a block reads in the page and in the command's output.
 REASON_LABELS = {
+    "slot_not_open": "This time is not open: it is taken, outside the hours, in the past or more than 14 days ahead",
+    "unknown_service": "The service is not in the shop's catalog",
+    "staff_cannot_perform": "This staff member's role does not perform this service",
     "no_text_permission": "No permission for marketing texts on file, so no call or text is drafted",
     "no_email_permission_or_address": "No email permission, or no address on file",
     "unknown_channel": "Unknown channel",

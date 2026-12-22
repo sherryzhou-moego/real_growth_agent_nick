@@ -8,6 +8,10 @@ Bound to 127.0.0.1 and nothing else. It serves the files in web/ and these endpo
     POST /api/messages/<id>/edit        Body: JSON. edit needs {"text": ...}; reject and comment need
     POST /api/messages/<id>/reject      {"note": ...}. The answer is JSON: {"ok": true, ...} or
     POST /api/messages/<id>/comment     {"ok": false, "why": code, "error": words, "detail": [...]}
+    POST /api/bookings                  a local test booking (piece 4; core/bookings.py). Body: JSON
+                                        {"staff_id", "day", "start_min", "service_key", "lead_id" optional}.
+                                        Origin `typed`, never real; refused (409) when the time is not open
+    POST /api/bookings/<id>/cancel      cancel a local booking. Body: {}
 
 A write is answered only when all of these hold (`_write_ok`):
   - the Host header is this server's own address (the same check as every GET);
@@ -25,7 +29,7 @@ import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from core import approval
+from core import approval, bookings
 from core.shop import ROOT, Shop
 from core.state import state_path, write_state
 
@@ -35,6 +39,8 @@ WEB_DIR = ROOT / "web"
 SERVED_SUFFIXES = (".html", ".js", ".css", ".svg", ".png", ".jpg", ".ico", ".woff2")
 MAX_BODY = 16 * 1024        # bytes of a POST body
 _MESSAGE_ACTION = re.compile(r"^/api/messages/([1-9]\d{0,11})/(approve|edit|reject|comment)$")
+_BOOKINGS = "/api/bookings"
+_BOOKING_CANCEL = re.compile(r"^/api/bookings/([1-9]\d{0,11})/cancel$")
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -97,8 +103,9 @@ class Handler(SimpleHTTPRequestHandler):
         bad = self._write_ok()
         if bad:
             return self._refuse(*bad)
-        found = _MESSAGE_ACTION.match(self.path.split("?", 1)[0])
-        if not found:
+        path = self.path.split("?", 1)[0]
+        found, cancel = _MESSAGE_ACTION.match(path), _BOOKING_CANCEL.match(path)
+        if not found and not cancel and path != _BOOKINGS:
             return self._refuse(404, "not_found", "No such endpoint")
         try:
             length = int(self.headers.get("Content-Length") or "")
@@ -110,6 +117,8 @@ class Handler(SimpleHTTPRequestHandler):
             body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
         except (ValueError, UnicodeDecodeError):
             return self._refuse(400, "bad_json", "The request is not valid JSON")
+        if not found:
+            return self._booking(body, int(cancel.group(1)) if cancel else None)
         if not isinstance(body, dict) or set(body) - {"text", "note"} or any(not isinstance(v, str) for v in body.values()):
             return self._refuse(400, "bad_fields", "Only the text fields `text` and `note` are accepted")
         message_id, action = int(found.group(1)), found.group(2)
@@ -121,6 +130,26 @@ class Handler(SimpleHTTPRequestHandler):
         except approval.Refused as err:
             return self._refuse(err.status, err.why, err.message, err.detail)
         return self._json(200, result)
+
+    # ── bookings (piece 4): local rows only, origin typed; nothing is written to MoeGo ──
+    def _booking(self, body, cancel_id):
+        try:
+            if cancel_id is not None:
+                if body != {}:
+                    return self._refuse(400, "bad_fields", "Cancelling takes no fields")
+                return self._json(200, bookings.cancel(self.shop, cancel_id))
+            fields = {"staff_id": int, "day": str, "start_min": int, "service_key": str}
+            if (not isinstance(body, dict) or set(body) - set(fields) - {"lead_id"}
+                    or any(type(body.get(k)) is not t for k, t in fields.items())):
+                return self._refuse(400, "bad_fields", "A booking needs staff_id, day, start_min and service_key; lead_id is optional")
+            lead = body.get("lead_id")
+            if lead is not None and not (isinstance(lead, str) and re.fullmatch(r"c[1-9]\d{0,15}", lead)):
+                return self._refuse(400, "bad_fields", "lead_id is a lead's id from the page, or left out")
+            return self._json(200, bookings.book(
+                self.shop, body["staff_id"], body["day"], body["start_min"], body["service_key"],
+                customer_id=int(lead[1:]) if lead else None, origin="typed", source="test booking, made by you in the page"))
+        except bookings.Refused as err:
+            return self._refuse(err.status, err.why, err.message, err.detail)
 
     def _state(self):
         path = state_path(self.shop)

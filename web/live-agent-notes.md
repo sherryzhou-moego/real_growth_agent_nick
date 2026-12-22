@@ -19,7 +19,7 @@ Everything is hidden, nothing is deleted. Search `index.html` for `03-live-agent
 | Welcome, Scan, Findings | `liveStart()` at the end of the script replaces the start-up code: phase `ready`, the lead task on since week 0, `setupDone` true. `?step=` is ignored; `?view=` still opens a page that is not hidden | Call `jumpToStep()` again at start-up |
 | Step dock dots and label, "+ New Autopilot" | The same CSS rule. Speed up stays | Remove the selector |
 | Dashboard tile "N more tasks to turn on" | Counts `shownDaily()` only and is left out when the count is 0 | n/a |
-| Schedule's year-long analysis | `PLUS_PAGES.schedule` points at `renderScheduleLive()` (tab kept, empty state). `renderSchedule()` is untouched. Piece 4 puts the booking status page here | Point `schedule` back at `renderSchedule` |
+| Schedule's year-long analysis | `PLUS_PAGES.schedule` points at `renderScheduleLive()`, which since piece 4 draws the booking status page (`liveSchedule`, below). `renderSchedule()` is untouched | Point `schedule` back at `renderSchedule` |
 
 "What it can do" is not in the plan's hidden list. It is hidden because every row on it jumps to a demo step that turns all five tasks on and opens hidden pages.
 
@@ -103,6 +103,21 @@ The page now writes, through four requests only: `POST /api/messages/<id>/approv
 An approved message is shown as "Approved · not delivered": there is no customer simulator before piece 7a and nothing is ever sent.
 
 Still the demo's own content: the Ask chat, the task's flow chart, steps, wording and Settings, "Passed on to you" on the Dashboard.
+
+## Piece 4 (December 22, 2026): the Schedule page
+
+The Schedule tab is now the booking status page. Its data is `state.json` → `schedule` (`core/state.py`, `core/slots.py`; see `../docs/handover/piece-4-handover.md`). It writes through two requests: `POST /api/bookings` and `POST /api/bookings/<id>/cancel` (`core/serve.py`, `core/bookings.py`). Search `index.html` for `piece 4` (7 marked lines) and the names below. CSS classes start with `ls-`, at the end of the `<style>` block.
+
+| What | How |
+|---|---|
+| The page | `liveSchedule(el)`, called by `renderScheduleLive`. Two cards: the bookings table, then the open first-visit times. When `schedule.available` is false it shows `schedule.why` instead |
+| Bookings table | One row per `schedule.bookings` entry: day, time, groomer and role, pet, lead, service, source, origin. Live ones first, cancelled ones greyed with a "cancelled" tag. The lead's name opens its drawer (`data-lawho`, as in "Needs you"). A booking whose slot was not verified gets the tag "slot unverified" (`lsUnverified`) |
+| Open times | One block per day of `schedule.days`, one line per staff member, one button per start time (`data-lspick="staff:day:minute"`). Each day also says how many real appointment services the shop has that day, as a count. The card's head shows "verified" or "slot unverified" and the backtest numbers |
+| Picking a time | `LIVE.sched = { pick, lead, busy, note }`. A click sets `pick`; the confirm bar (`#lsConfirm`, sticky) shows the time, the staff member, the service and a lead select (`data-lslead`; its value is kept in `LIVE.sched.lead` by a `change` listener, so a redraw does not lose it) |
+| Booking and cancelling | `liveBookSend()` and the Cancel button call `liveBookPost(url, body)`, which posts JSON, then calls `liveFetch()` at once. A refusal is shown on top of the bookings card (`LIVE.sched.note`); when a guardrail refused the time, the pick is dropped |
+| Times | `lsT(minutes)` turns minutes from midnight into "2:30 PM". These are shop-time minutes of a day, not the page clock's minutes from Monday |
+
+A test booking is marked "typed". The page never lists the shop's real appointments. The service is the one `schedule.service` names (`rules.yaml`, `booking.list_service`): the page has no service picker yet.
 
 ## Preview
 

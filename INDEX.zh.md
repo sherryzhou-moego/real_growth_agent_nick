@@ -25,6 +25,7 @@
 | `docs/handover/piece-2b-handover.md` | 要改本地服务器、`state.json` 或页面展示真实线索的方式（第 2b 块）时读，或开始第 3a 块时读。 |
 | `docs/handover/piece-3a-handover.md` | 在以下情况阅读本文件：你要修改流程或规矩文件、台账、某条护栏或 plan 命令（第 3a 块）时，或开始做第 3b 块时。 |
 | `docs/handover/piece-3b-handover.md` | 在以下情况阅读本文件：你要修改草稿的批准、编辑、拒绝或评论方式，服务器的写入接口，或店铺的记忆文件（第 3b 块），或者你要开始做第 4 块或第 5 块。 |
+| `docs/handover/piece-4-handover.md` | 在以下情况阅读本文件：要改空档的算法、回测、本地预约、"不能重复预约"护栏或 Schedule 页（第 4 块），或者要开始第 7a 块（在对话里预约）。 |
 | `docs/handover/lead-definition-finding.md` | 需要了解“线索”和“已预约”是怎么定义出来、怎么和演示页数字对上的这段经过时读；现行定义在 `growth-agent-runtime/core/leads.py` 的开头。 |
 | `docs/handover/services-research-handover.md` | 只需要服务调研的简短版（行过滤条件、陷阱、关键数量），不想打开完整的 `growth-agent-runtime/docs/services-research.md` 时读。 |
 | **`knowledge/`：agent 知道的、不属于某一家店的知识** | |

@@ -119,12 +119,46 @@ def message_state(m) -> tuple:
     return m["status"], m["status"].capitalize()
 
 
-def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, content=None, actions=None, memory=None) -> dict:
+def schedule_state(schedule, bookings, briefs, clock_time) -> dict:
+    """The Schedule page's data (piece 4): local bookings and the computed open slots.
+
+    schedule = core.slots.page_view(...); bookings = Ledger.bookings(); briefs = {customer_id:
+    (first name, pet name)} of the task's leads. Local bookings are simulated or typed, never real;
+    the shop's real appointments appear only as a count per day (`real_services`).
+    """
+    out = dict(schedule or {"available": False, "why": "not computed"})
+    staff = out.pop("staff_names", {})
+    services = {s["key"]: s["name"] for s in out.get("services", [])}
+    for s in out.get("staff", []):
+        s["first_name"] = mask(s["first_name"])
+    rows = []
+    for b in bookings or ():
+        who, cid = staff.get(str(b["staff_id"]), {}), b["customer_id"]
+        first_name, pet = briefs.get(cid, ("", "")) if cid is not None else ("", "")
+        day = datetime.strptime(b["day"], "%Y-%m-%d")
+        rows.append({
+            "id": b["id"], "status": b["status"], "origin": b["origin"], "day": b["day"],
+            "day_label": f"{day.strftime('%a %b')} {day.day}", "start_min": b["start_min"], "end_min": b["end_min"],
+            "start": f"{b['start_min'] // 60:02d}:{b['start_min'] % 60:02d}", "end": f"{b['end_min'] // 60:02d}:{b['end_min'] % 60:02d}",
+            "at": clock_time(b["start_at"]), "staff_id": b["staff_id"], "staff_first_name": mask(who.get("first_name", "")),
+            "staff_role": who.get("role", ""), "service_key": b["service_key"],
+            "service_name": services.get(b["service_key"], b["service_key"]),
+            "lead_id": f"c{cid}" if cid is not None else None, "first_name": mask(first_name), "pet": mask(pet),
+            "source": mask(b["source"]), "slot_verified": bool(b["slot_verified"]),
+        })
+    out["bookings"] = rows
+    out["booked"] = sum(r["status"] == "booked" for r in rows)
+    return out
+
+
+def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, content=None, actions=None, memory=None,
+                schedule=None, bookings=None) -> dict:
     """monitor = the dict in leads.json; con = the snapshot (read-only).
 
     plan = core.planner.evaluate(...) and content = the shop content it used; without them the
     state has no planned steps and an empty queue.
     actions = Ledger.actions(): what the user did with each message. memory = core.memory.load(shop).
+    schedule = core.slots.page_view(...) and bookings = Ledger.bookings(): the Schedule page (piece 4).
     """
     by_message = {}
     for a in actions or ():
@@ -306,6 +340,10 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             "entries": [{**e, "step_label": (content.step(e["step"]).label if content and content.step(e["step"]) else e["step"])}
                         for e in reversed(memory or [])],
         },
+        # Piece 4: local bookings (simulated or typed, never real) and the computed open slots.
+        "schedule": schedule_state(schedule, bookings,
+                                   {l["customer_id"]: (l["first_name"], l["pets"][0]["name"] if l["pets"] else "") for l in leads},
+                                   clock_time),
         "playbook": [{"id": s.id, "label": s.label, "channel": s.channel, "after": s.after, "wait_minutes": s.wait_minutes}
                      for s in (content.steps if content else ())],
         "guardrails": {
@@ -320,6 +358,7 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             "messages_by_status": statuses,
             "approval": _count(l["plan"]["message"]["state"] for l in leads if l["plan"] and l["plan"]["message"]),
             "state_changes": _count(l["shown_state"] for l in sim_changed),
+            "bookings": _count(b["origin"] for b in bookings or () if b["status"] == "booked"),
         },
     }
     body = json.dumps(state, sort_keys=True)
@@ -342,13 +381,15 @@ def write_state(shop: Shop, rebuild_leads=True) -> dict:
         from core import leads
         leads.monitor(shop, quiet=True)
     monitor = json.loads(leads_path(shop).read_text())
-    from core import content as shop_content, ledger, memory, planner
+    from core import content as shop_content, ledger, memory, planner, slots
     content = shop_content.load(shop)
     led = ledger.open_ledger(shop, monitor["as_of_utc"])
     con = sqlite3.connect(f"file:{shop.snapshot_path}?mode=ro", uri=True)
     try:
         plan = planner.evaluate(monitor, led, content, ZoneInfo(shop.timezone))
-        state = build_state(shop, monitor, con, plan=plan, content=content, actions=led.actions(), memory=memory.load(shop))
+        schedule = slots.page_view(shop, con, monitor["as_of_utc"], led.bookings(statuses=["booked"]))
+        state = build_state(shop, monitor, con, plan=plan, content=content, actions=led.actions(), memory=memory.load(shop),
+                            schedule=schedule, bookings=led.bookings())
     finally:
         con.close()
         led.close()
