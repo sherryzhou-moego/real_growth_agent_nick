@@ -158,6 +158,27 @@ class ModelDoor(base.TempShop):
         self.assertEqual(r["system"][0]["cache_control"], {"type": "ephemeral"})
         self.assertNotIn("temperature", r)
 
+    def test_only_tagging_a_lead_runs_on_the_cheaper_model(self):
+        self.assertEqual(model.CALL_MODELS, {"tagger": "claude-haiku-5-5"})
+        for call in (None, "write_timed_message", "tag_list", "reply", "ask"):
+            self.assertEqual(model.build([], "x", call=call)["model"], "claude-opus-5-6", call)
+        r = model.build(["rules"], "x", writer.SCHEMA, call="tagger")
+        self.assertEqual((r["model"], r["thinking"], r["output_config"]["effort"]), ("claude-haiku-5-5", {"type": "adaptive"}, "medium"))
+        self.assertNotIn("temperature", r)          # Haiku 5.5 refuses sampling parameters and a thinking budget
+        self.assertNotIn("budget_tokens", json.dumps(r))
+        stub = Stub(answer(GOOD))
+        apikey.save(self.shop, KEY)
+        model.test_key(self.shop, client=stub)
+        self.assertEqual(stub.requests[0]["model"], "claude-opus-5-6")
+
+    def test_the_log_keeps_the_model_and_the_cache_tokens_of_each_call(self):
+        led = ledger.Ledger()
+        led.log_call("tagger", "written", True, model="claude-haiku-5-5", request="{}",
+                     usage={"input_tokens": 5, "output_tokens": 2, "cache_read_input_tokens": 3, "cache_creation_input_tokens": 7})
+        row = led.calls()[0]
+        self.assertEqual((row["model"], row["input_tokens"], row["cache_read_tokens"], row["cache_write_tokens"]),
+                         ("claude-haiku-5-5", 5, 3, 7))
+
     def test_a_refused_request_never_reaches_the_client(self):
         stub = Stub()
         with self.assertRaises(outgoing.Refused):

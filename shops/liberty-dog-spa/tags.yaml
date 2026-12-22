@@ -1,0 +1,113 @@
+# Lead tags for this shop (plan 1.9). Written by `python -m runtime tags`; edit it freely: change a label
+# or a description, delete a tag, add one. Comments you add are not kept when a command rewrites the file.
+# A tag is behaviour or preference around grooming. Never health, money, family, ethnicity, religion or any
+# other sensitive trait: code drops such a tag whatever this file says.
+# `threads` = in how many of the threads read the model saw the tag. `approved: true` (or
+# `python -m runtime tags --approve`) lets `tags --run` use the list.
+approved: false
+proposed_on: '2026-12-22'
+threads_read: 200
+tags:
+- key: confirms_by_text
+  label: Confirms by text
+  description: Applies when the customer answers reminders or confirmation requests with a short text reply.
+  threads: 164
+- key: leaves_visit_ratings
+  label: Leaves visit ratings
+  description: Applies when the customer replies with a score or short review after a visit.
+  threads: 107
+- key: replies_fast
+  label: Replies fast
+  description: Applies when the customer usually answers a personal message from staff within about half an hour.
+  threads: 30
+- key: cancels_appointments
+  label: Cancels appointments
+  description: Applies when the customer has written or left a voicemail to cancel one or more booked appointments.
+  threads: 30
+- key: open_to_rebooking
+  label: Open to rebooking
+  description: Applies when the customer responds with interest to a rebooking message and may need help picking a time.
+  threads: 24
+- key: sends_arrival_updates
+  label: Sends arrival updates
+  description: Applies when the customer texts that they are on the way or says when they will arrive.
+  threads: 22
+- key: asked_not_to_contact
+  label: Asked not to contact
+  description: Applies when the customer has asked to stop receiving messages, including misspelled stop requests, so no follow-up
+    should be sent.
+  threads: 18
+- key: prefers_certain_times
+  label: Prefers certain times
+  description: Applies when the customer asks for particular days, dates or times of day when booking or moving a visit.
+  threads: 14
+- key: books_multiple_dogs
+  label: Books multiple dogs
+  description: Applies when the customer books, changes or brings in more than one dog for grooming.
+  threads: 12
+- key: open_to_short_notice
+  label: Open to short notice
+  description: Applies when the customer asks for or accepts a same-day, last-minute or very soon appointment.
+  threads: 11
+- key: asks_to_reschedule
+  label: Asks to reschedule
+  description: Applies when the customer asks to move a booked visit to another day or time, or says they will rebook after
+    cancelling.
+  threads: 9
+- key: states_services_wanted
+  label: States services wanted
+  description: Applies when the customer names or talks through which grooming services or add-ons they want.
+  threads: 9
+- key: cancels_late
+  label: Changes plans late
+  description: Applies when the customer cancels or asks to move an appointment on the same day or with very little notice.
+  threads: 7
+- key: asks_for_one_groomer
+  label: Asks for one groomer
+  description: Applies when the customer requests a particular groomer or plans visits around that groomer's schedule.
+  threads: 7
+- key: accepts_offered_times
+  label: Accepts offered times
+  description: Applies when the customer agrees to a time or an alternative slot that the shop suggests.
+  threads: 6
+- key: not_booking_now
+  label: Not booking now
+  description: Applies when the customer turns down or puts off an invitation to book without asking for messages to stop.
+  threads: 5
+- key: wants_pickup_updates
+  label: Wants pickup updates
+  description: Applies when the customer asks for progress during a visit or wants to know when their dog is ready.
+  threads: 5
+- key: books_by_text
+  label: Books by text
+  description: Applies when the customer starts a text conversation to look for a grooming appointment.
+  threads: 5
+- key: complained_before
+  label: Complained before
+  description: Applies when the customer has reported a problem with a groom, the service or a charge.
+  threads: 4
+- key: needs_confirmation_nudge
+  label: Needs confirmation nudge
+  description: Applies when staff have to call or text personally because the customer has not confirmed an upcoming visit.
+  threads: 3
+- key: specific_groom_requests
+  label: Specific groom requests
+  description: Applies when the customer gives detailed instructions about the cut or asks how a grooming service is done.
+  threads: 3
+- key: gave_low_rating
+  label: Gave low rating
+  description: Applies when the customer has sent a low score after a visit, so staff should check in personally before offering
+    another booking.
+  threads: 2
+- key: praises_service
+  label: Praises the service
+  description: Applies when the customer writes compliments about the groomer or the result, beyond a rating score.
+  threads: 2
+- key: books_online
+  label: Prefers booking online
+  description: Applies when the customer says they will use the website to find or book a time.
+  threads: 2
+- key: open_to_phone_calls
+  label: Open to phone calls
+  description: Applies when the customer invites the shop to call to sort out questions or bookings.
+  threads: 2

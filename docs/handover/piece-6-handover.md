@@ -45,6 +45,7 @@ Checked on the real snapshot with `--dry-run`: 200 threads in 4 requests, 0 refu
 | When | `tags --propose` | `tags --run`, one call per lead |
 | System | The task, what a tag is and is never (plan 1.9), the answer format | The same, plus the approved tag list |
 | User message | 50 threads: scrubbed messages only. No lead facts, no token | The lead card as a token (piece 5's card), then the lead's scrubbed messages since it was created |
+| Model | `claude-opus-5-6` (the merge call too) | `claude-haiku-5-5`, the cheaper model: the user's decision of 2026-12-22. Set by `CALL_MODELS` in `core/model.py`; the request is otherwise the same shape (adaptive thinking, effort `medium`, structured output) |
 | Knowledge entries | none | none |
 | Answer | `tags: [{key, label, description, threads}]` | `tags: [{tag, confidence, evidence}]`, `new_tags: [...]` |
 | Names for the outgoing check | The owners of the 50 threads | The lead's owner |
@@ -98,6 +99,16 @@ Not checked, because no key exists: a live call of either kind, the quality of t
 State afterwards: the ledger holds the same 16 drafts, no actions, no model calls, no tokens, no tags. It is now at schema version 5 (two empty tables were added). `state.json` and `leads.json` were rewritten by code, with the same content plus the empty tag fields. No `tags.yaml` exists. No key file exists. `shops/liberty-dog-spa/memory/` was not touched. The server on port 8777 was stopped; the `serve` on port 8775 from another session was left alone and still runs the older code. A launch entry added to `../.claude/launch.json` for the check was removed again.
 
 One thing done against the brief: the first two code edits (`core/ledger.py`, `core/tools.py`) were made by one script of exact, asserted replacements instead of ordinary edits. The result was checked with `git diff`; everything after that was an ordinary edit.
+
+## First live run (2026-12-22, after the user saved a key)
+
+This replaces "no live call was made" above for the tag list; the tagger has still not run live.
+
+`.venv/bin/python -m runtime tags --propose`, once: 200 threads, 5 calls on `claude-opus-5-6` (4 batches and the merge), all 5 used, 0 refused by the outgoing check, 0 tags dropped as sensitive or unusable. 25 tags were written to `shops/liberty-dog-spa/tags.yaml` with `approved: false`. Tokens: 65,756 input, 11,532 output, 2,496 read from the prompt cache, 1,644 written to it; about $0.50 at the list prices ($4 input, $20 output, $0.20 cache read, $5 cache write per million tokens).
+
+Two things the user should look at when editing the list. The two most frequent tags describe answers to the shop's automatic messages (confirming a reminder, rating a visit), which say little about a new lead. And 25 is the cap, so some tags were seen in only 2 or 3 threads.
+
+`tags --approve` and `tags --run` were not run: the user edits and approves the list first. `tags --run` will make up to 242 calls on `claude-haiku-5-5` ($0.10 input, $0.50 output per million tokens for prompts up to 100,000 tokens); its cost is not measured yet. The ledger is now at schema version 6 (`model_calls.cache_write_tokens`).
 
 ## Decisions taken by default
 

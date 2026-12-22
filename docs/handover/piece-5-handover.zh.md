@@ -12,7 +12,7 @@
 4. 读草稿，然后批准、编辑、拒绝，或者点 "Ask for a rewrite"：写下评论后会马上得到一条新草稿。
 5. Settings 里的 "Show what went to the model"：每次调用的日志。
 
-模型是 `claude-opus-5-6`，它要求 API 账号开启 30 天数据保留（方案 1.1）。没有开启的账号会收到 API 的报错，页面原样显示。
+自 2026-12-22 起有一种调用用另一个模型：给线索打标签（`tags --run`，第 6 块）用 `claude-haiku-5-5`（用户的决定）。写定时消息、生成标签清单和密钥的 Test 仍然用 `claude-opus-5-6`。哪种调用用哪个模型，写在 `core/model.py` 的 `CALL_MODELS` 里；`model.build(..., call="<名称>")` 据此选模型，日志里记着每次调用用的模型。默认模型是 `claude-opus-5-6`，它要求 API 账号开启 30 天数据保留（方案 1.1）。没有开启的账号会收到 API 的报错，页面原样显示。
 
 ## 命令（在 growth-agent-runtime/ 下运行）
 
@@ -99,7 +99,7 @@
 
 ## 日志
 
-账本里的 `model_calls` 表：`at`、`call`、`customer_id`、`message_id`、`sent`、`outcome`、`reason`、`model`、`request`（发出去的请求原样，JSON）、`response`、`stop_reason`、token 数。
+账本里的 `model_calls` 表：`at`、`call`、`customer_id`、`message_id`、`sent`、`outcome`、`reason`、`model`、`request`（发出去的请求原样，JSON）、`response`、`stop_reason`、token 数（`input_tokens`、`output_tokens`、`cache_read_tokens`，以及 schema 版本 6 起的 `cache_write_tokens`）。`model` 是这次调用实际用的模型，所以费用可以按模型分别加总。
 
 | 结果 | 含义 | 是否保留请求 |
 |---|---|---|
@@ -135,6 +135,10 @@
 
 之后的状态：账本里还是那 16 条草稿，文字不变，没有操作、事件、预约、模型调用和代号。它现在是结构版本 4（加了两张空表和一个空列），并且因为启动过 `serve` 多了一次 `plan` 运行及其护栏记录。不存在密钥文件。`shops/liberty-dog-spa/memory/` 仍然是空的。检查前做的一份账本副本已经删除。我启动的服务器已停止；另一个会话留在 8775 端口的 `serve` 没有动。
 
+## 第一次真实运行（2026-12-22，用户保存密钥之后）
+
+`.venv/bin/python -m runtime write`，运行一次：16 条草稿，在 `claude-opus-5-6` 上调用 16 次，16 条写成，被护栏拦下 0 条，被外发检查拒绝 0 条，回答不可用 0 条。16 条都仍在等用户批准；没有发出任何东西。Token：输入 6,067，输出 3,828，从提示缓存读取 106,035，写入缓存 7,069；按标价约 0.16 美元（每百万 token：输入 4 美元、输出 20 美元、缓存读取 0.20 美元、缓存写入 5 美元）。缓存生效了：16 次调用里有 15 次从缓存读取了共用的指令。还没有人检查过：这 16 条草稿读起来怎么样。
+
 ## 留给用户决定的事
 
 | 事项 | 现在 | 怎么改 |
@@ -142,7 +146,7 @@
 | 真实消息原文是否发给模型 | **开**：这一块建好之后，用户在 2026-12-22 把 `shop.yaml` 里的 `use_message_text` 改成了 `true`。这一块无论开关如何都不会发真实消息原文；第 6、7a 块现在可以为方案列出的调用发送擦洗过的真实消息 | 改回 `false` 就全部停止 |
 | 真实调用 | 没做。由用户输入密钥并点 Test | 见"用户要做什么" |
 | 标了 DEFAULT 的店铺内容 | 没改，另外加了语气文件里来自方案第 3 节的默认值 | 编辑 `shops/liberty-dog-spa/playbooks/new-lead.md` |
-| `claude-opus-5-6` 拒绝时是否换备用模型 | 不换：线索数据只发给一个模型。被拒的草稿保留原文字 | API 的 `fallbacks` 参数，在 `core/model.py` 里 |
+| `claude-opus-5-6` 拒绝时是否换备用模型 | 不换：一次调用只发给 `CALL_MODELS` 指定的那一个模型（`claude-opus-5-6`，给线索打标签时是 `claude-haiku-5-5`），不会发给别的模型。被拒的草稿保留原文字 | API 的 `fallbacks` 参数，在 `core/model.py` 里 |
 | 思考力度（effort） | `medium`，模型的默认值 | `core/model.py` 里的 `EFFORT`；草稿读起来平淡时试 `high` |
 | 知识条目里的示例 | 不发（方案第 2 节） | `core/knowledge.py` 里的 `DROPPED_SECTIONS`，只对写作类调用放开 |
 

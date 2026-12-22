@@ -499,7 +499,7 @@ def lead_job(shop: Shop, con: sqlite3.Connection, lead: dict, token, tag_list, n
     if pattern is not None:
         text = pattern.sub("[name]", text)
     return {"names": names, "ids": ids,
-            "request": model.build(tag_system(tag_list), text, tag_schema([t["key"] for t in tag_list]))}
+            "request": model.build(tag_system(tag_list), text, tag_schema([t["key"] for t in tag_list]), call=CALL_TAG)}
 
 
 def read_answer(output: dict, ids: dict, keys) -> tuple:
@@ -601,6 +601,7 @@ def run(shop: Shop, dry_run=False, again=False, limit=None, client=None) -> int:
               + (f" ({', '.join(f'{k} {v}' for k, v in sorted(refused.items()))})" if refused else "")
               + f"   largest request: {size} characters   tags on the list: {len(tag_list)}"
               + ("" if current and current["approved"] else " (not approved yet)")
+              + f"   model: {model.model_for(CALL_TAG)}"
               + f"   API key set: {'yes' if apikey.status(shop)['set'] else 'no'}")
         return 0
     print(f"Tags, {shop.slug}: " + ", ".join(f"{k} {v}" for k, v in counts.items() if v or k in ("leads", "calls", "tagged"))

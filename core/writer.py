@@ -277,7 +277,7 @@ def write_one(shop: Shop, message_id, client=None) -> dict:
         with ledger.session(shop) as led:
             if failure:
                 outcome, sent, reason, refusal = failure
-                led.log_call(CALL, outcome, sent, job["customer_id"], message_id, reason=reason, model=model.MODEL,
+                led.log_call(CALL, outcome, sent, job["customer_id"], message_id, reason=reason, model=job["request"]["model"],
                              request=json.dumps(job["request"]))
                 raise_after = refusal
             else:

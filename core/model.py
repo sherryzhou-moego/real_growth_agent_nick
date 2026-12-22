@@ -16,7 +16,13 @@ The key comes from core/apikey.py (the file the user saved from the page) and fr
 from core import apikey, outgoing
 from core.shop import Shop
 
-MODEL = "claude-opus-5-6"
+MODEL = "claude-opus-5-6"   # every call, unless CALL_MODELS names another for it
+# A call of plan section 2 that runs on its own model (the user's decision, 2026-12-22): tagging one
+# lead is a small, repeated classification, so it runs on Claude Haiku 5.5. Checked against the Claude
+# docs on 2026-12-22: `claude-haiku-5-5` takes the same request as Opus 5.6 here (adaptive thinking,
+# `output_config.effort`, structured outputs, cache_control, up to 128K output tokens); a refusal has
+# no server-side fallback, and a draft or a lead is then simply left as it was.
+CALL_MODELS = {"tagger": "claude-haiku-5-5"}
 EFFORT = "medium"
 MAX_TOKENS = 16000          # room for thinking and the JSON; a draft itself is a few dozen tokens
 TIMEOUT = 120.0             # seconds; a page request waits for it
@@ -43,11 +49,18 @@ def make_client(shop: Shop):
     return anthropic.Anthropic(api_key=key, timeout=TIMEOUT, max_retries=1)
 
 
-def build(system: list, user_text: str, schema: dict = None, max_tokens=MAX_TOKENS, effort=EFFORT) -> dict:
+def model_for(call=None) -> str:
+    """The model a call of plan section 2 runs on: its own if CALL_MODELS names one, else MODEL."""
+    return CALL_MODELS.get(call, MODEL)
+
+
+def build(system: list, user_text: str, schema: dict = None, max_tokens=MAX_TOKENS, effort=EFFORT, call=None) -> dict:
     """The request, exactly as it is sent and logged. system = a list of texts, most stable first;
-    each becomes a cached block (prompt caching: the prefix is the same for every call of one kind)."""
+    each becomes a cached block (prompt caching: the prefix is the same for every call of one kind).
+    call = the call's name in plan section 2 (e.g. "tagger"); it picks the model. The model is part of
+    the request, so the log (`model_calls.model`) records it per call."""
     request = {
-        "model": MODEL,
+        "model": model_for(call),
         "max_tokens": max_tokens,
         "thinking": {"type": "adaptive"},
         "output_config": {"effort": effort},
@@ -60,7 +73,7 @@ def build(system: list, user_text: str, schema: dict = None, max_tokens=MAX_TOKE
     return request
 
 
-def _failure(err):
+def _failure(err, name=MODEL):
     try:
         import anthropic
     except ImportError:
@@ -69,7 +82,7 @@ def _failure(err):
     table = (
         (anthropic.AuthenticationError, "bad_key", "The API key was not accepted. Check it in Settings."),
         (anthropic.PermissionDeniedError, "no_permission", "This API key may not use the model. " + said),
-        (anthropic.NotFoundError, "no_model", f"The model {MODEL} was not found for this key."),
+        (anthropic.NotFoundError, "no_model", f"The model {name} was not found for this key."),
         (anthropic.RateLimitError, "rate_limited", "The API is rate limiting this key. Try again in a minute."),
         (anthropic.BadRequestError, "bad_request", "The API refused the request: " + said),
         (anthropic.APIStatusError, "api_error", "The API answered with an error: " + said),
@@ -93,7 +106,7 @@ def send(shop: Shop, request: dict, names=(), client=None) -> dict:
     try:
         response = client.messages.create(**request)
     except Exception as err:
-        failure = _failure(err)
+        failure = _failure(err, request.get("model") or MODEL)
         if failure is None:
             raise
         raise failure from None

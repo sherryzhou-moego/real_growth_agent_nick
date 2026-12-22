@@ -114,6 +114,7 @@ class TagList(Shop):
             self.assertNotIn(gone, written + said)
         led = self.led()
         self.assertEqual([(c["call"], c["outcome"], c["sent"]) for c in led.calls()], [("tag_list", "written", 1)] * 3)
+        self.assertEqual({c["model"] for c in led.calls()}, {"claude-opus-5-6"})       # the list is proposed on the main model
         self.assertEqual(led.tags(), {})                    # proposing tags nobody
 
     def test_no_key_or_the_switch_off_means_no_call_and_no_file(self):
@@ -188,6 +189,7 @@ class Tagger(Shop):
                          ["asks_about_price", "replies_fast"])
         call = self.led().calls()[0]
         self.assertEqual((call["call"], call["customer_id"], call["outcome"], call["sent"]), ("tagger", 1, "written", 1))
+        self.assertEqual((request["model"], call["model"]), ("claude-haiku-5-5", "claude-haiku-5-5"))
 
     def test_no_usable_tag_is_no_signal_and_an_unusable_answer_tags_nothing(self):
         self.approved_list()

@@ -12,7 +12,7 @@ Built against `docs/plan.md` sections 0, 1.1, 1.3 (steps 3 and 4), 1.5, 1.7 (out
 4. Read the draft, then approve, edit, reject, or "Ask for a rewrite": a comment produces a new draft at once.
 5. Settings, "Show what went to the model": the log of every call.
 
-The model is `claude-opus-5-6`, which needs 30-day data retention on the API account (plan 1.1). An account without it gets an error from the API, shown on the page as it comes.
+The model is `claude-opus-5-6`, which needs 30-day data retention on the API account (plan 1.1). An account without it gets an error from the API, shown on the page as it comes. Since 2026-12-22 one call runs on another model: tagging a lead (`tags --run`, piece 6) uses `claude-haiku-5-5` (the user's decision). Writing a timed message, proposing the tag list and the key Test stay on `claude-opus-5-6`. Which call runs on which model is `CALL_MODELS` in `core/model.py`; `model.build(..., call="<name>")` picks it, and the log keeps the model of each call.
 
 ## Commands (from growth-agent-runtime/)
 
@@ -99,7 +99,7 @@ Because dates and times would read as phone numbers ("2026-12-29 10" is ten digi
 
 ## The log
 
-Table `model_calls` in the ledger: `at`, `call`, `customer_id`, `message_id`, `sent`, `outcome`, `reason`, `model`, `request` (the request exactly as sent, as JSON), `response`, `stop_reason`, token counts.
+Table `model_calls` in the ledger: `at`, `call`, `customer_id`, `message_id`, `sent`, `outcome`, `reason`, `model`, `request` (the request exactly as sent, as JSON), `response`, `stop_reason`, token counts (`input_tokens`, `output_tokens`, `cache_read_tokens`, and since schema version 6 `cache_write_tokens`). `model` is the model that call ran on, so cost can be added up per model.
 
 | Outcome | Means | Request kept |
 |---|---|---|
@@ -135,6 +135,10 @@ Not checked, because no key exists: a live call, the Test button against the API
 
 State afterwards: the ledger holds the same 16 drafts with the same text, no actions, no events, no bookings, no model calls, no tokens. It is now at schema version 4 (two empty tables and one empty column were added) and has one more `plan` run with its guardrail hits, from starting `serve`. No key file exists. `shops/liberty-dog-spa/memory/` is still empty. A copy of the ledger made before the checks was deleted. The server I started was stopped; the `serve` on port 8775 from another session was left alone.
 
+## First live run (2026-12-22, after the user saved a key)
+
+`.venv/bin/python -m runtime write`, once: 16 drafts, 16 calls on `claude-opus-5-6`, 16 written, 0 blocked by a guardrail, 0 refused by the outgoing check, 0 unusable answers. All 16 still wait for the user's approval; nothing was sent. Tokens: 6,067 input, 3,828 output, 106,035 read from the prompt cache, 7,069 written to it; about $0.16 at the list prices ($4 input, $20 output, $0.20 cache read, $5 cache write per million tokens). The cache worked: 15 of the 16 calls read the shared instructions from it. Not checked by a person yet: how the 16 drafts read.
+
 ## Decisions left to the user
 
 | Point | Now | To change it |
@@ -142,7 +146,7 @@ State afterwards: the ledger holds the same 16 drafts with the same text, no act
 | Real message text to the model | **On**: the user turned `use_message_text` to `true` in `shop.yaml` on 2026-12-22, after this piece was built. Nothing in this piece sends real message text either way; pieces 6 and 7a may now send scrubbed real messages for the calls the plan lists | Set it to `false` to stop all of it |
 | A live call | Not made. The user enters the key and presses Test | See "What the user does" |
 | Shop content marked DEFAULT | Unchanged, plus the tone file's defaults from plan section 3 | Edit `shops/liberty-dog-spa/playbooks/new-lead.md` |
-| A fallback model when `claude-opus-5-6` declines | None: lead data goes to one model only. A declined draft keeps its wording | The API's `fallbacks` parameter, in `core/model.py` |
+| A fallback model when `claude-opus-5-6` declines | None: a call goes to the one model `CALL_MODELS` gives it (`claude-opus-5-6`, or `claude-haiku-5-5` for tagging a lead) and to no other. A declined draft keeps its wording | The API's `fallbacks` parameter, in `core/model.py` |
 | Effort | `medium`, the model's default | `EFFORT` in `core/model.py`; try `high` if drafts read flat |
 | Examples in the knowledge entries | Not sent (plan section 2) | `DROPPED_SECTIONS` in `core/knowledge.py`, for the writing calls only |
 

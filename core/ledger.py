@@ -55,7 +55,7 @@ USER_REJECT = "user: "                 # prefix of timed_messages.reason when th
 REWRITTEN = "rewritten: "              # prefix when a rewrite replaced it (piece 5 writes the new draft)
 BOOKING_ORIGINS = ("simulated", "typed")  # a local booking is never real
 BOOKING_STATUSES = ("booked", "cancelled")
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 # Columns added to timed_messages after version 1; added to an older file on open (`_migrate`).
 _ADDED_COLUMNS = {"original_text": "TEXT", "rewrite_requested": "INTEGER NOT NULL DEFAULT 0", "rewrite_of": "INTEGER",
                   "agent_note": "TEXT"}
@@ -116,7 +116,8 @@ CREATE TABLE IF NOT EXISTS model_calls (            -- the log of what went to t
     stop_reason TEXT,
     input_tokens INTEGER NOT NULL DEFAULT 0,
     output_tokens INTEGER NOT NULL DEFAULT 0,
-    cache_read_tokens INTEGER NOT NULL DEFAULT 0
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0   -- tokens written to the prompt cache; billed above the input price
 );
 CREATE TABLE IF NOT EXISTS message_actions (
     id INTEGER PRIMARY KEY,
@@ -225,6 +226,8 @@ class Ledger:
         for name, kind in _ADDED_COLUMNS.items():
             if name not in have:
                 self.con.execute(f"ALTER TABLE timed_messages ADD COLUMN {name} {kind}")
+        if "cache_write_tokens" not in {r[1] for r in self.con.execute("PRAGMA table_info(model_calls)")}:
+            self.con.execute("ALTER TABLE model_calls ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0")
         self.con.execute("INSERT INTO meta VALUES ('schema_version', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                          (SCHEMA_VERSION,))
 
@@ -409,10 +412,10 @@ class Ledger:
         u = usage or {}
         cur = self.con.execute(
             "INSERT INTO model_calls (at, call, customer_id, message_id, sent, outcome, reason, model, request, response, "
-            "stop_reason, input_tokens, output_tokens, cache_read_tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "stop_reason, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (int(time.time()), call, customer_id, message_id, 1 if sent else 0, outcome, reason, model,
              request if sent else None, response, stop_reason, u.get("input_tokens", 0), u.get("output_tokens", 0),
-             u.get("cache_read_input_tokens", 0)))
+             u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0)))
         self._wrote()
         return cur.lastrowid
 
