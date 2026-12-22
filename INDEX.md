@@ -18,6 +18,7 @@ When you add a document: open it with one "Read this when ..." sentence under th
 | `docs/services-research.md` | Read this when you need the evidence behind Liberty Dog Spa's services, prices and what first-time customers book, or before you change `growth-agent-runtime/shops/liberty-dog-spa/services.yaml`. |
 | `docs/nick-data-inventory.md` | Read this when you need to know which Redshift tables and columns hold the shop's data, how many rows to expect, or what is still unconfirmed with engineering, for example before you add a snapshot query or read a `check` result. |
 | **`docs/handover/`: notes the build sessions left** | |
+| `docs/handover/main-session-handover.md` | Read this when you take over as the main session for this project: where the build stands, how the user wants the work run, and what is still open. |
 | `docs/handover/piece-1-handover.md` | Read this when you work on the snapshot, `check` or the lead monitor (piece 1), or need the data traps piece 1 found: consent columns, message codes, tables not to rely on. |
 | `docs/handover/piece-2b-handover.md` | Read this when you change the local server, `state.json` or how the page shows real leads (piece 2b), or when you start piece 3a. |
 | `docs/handover/piece-3a-handover.md` | Read this when you change the playbook or rules files, the ledger, a guardrail or the plan command (piece 3a), or when you start piece 3b. |
