@@ -1,5 +1,7 @@
 # growth-agent-runtime
 
+Read this when you first open the project or need to know what is built so far, how to run it, and what each command and the page show.
+
 A self-built Growth Agent for our own testing. Scope: one Autopilot, new lead follow-up. It works on a local snapshot of one shop's real data, pulled from Redshift once, by hand. **It never contacts anyone real**: the project has no SMS, email or call code. Chinese version: `README.zh.md`.
 
 Plan: `docs/plan.md`. Development shop: Liberty Dog Spa.

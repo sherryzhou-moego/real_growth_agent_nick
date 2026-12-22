@@ -1,5 +1,7 @@
 # web/: the local page, and what differs from 01-main
 
+Read this when you are about to change `web/index.html`: what differs from the demo's `01-main`, where the page reads its lead data, and how to preview it. Piece 2a's hand-over is this file.
+
 Chinese twin: `live-agent-notes.zh.md` (for the user only). Plan: `../docs/plan.md`.
 
 This page was copied from the Nick demo `../../demos/nick/versions/01-main/index.html` on December 22, 2026, first as `demos/nick/versions/03-live-agent/`, and moved here the same day. Its changes are still marked `03-live-agent` in the code.

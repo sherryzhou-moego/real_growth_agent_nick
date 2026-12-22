@@ -1,5 +1,7 @@
 # web/：本地页面，以及和 01-main 的差别
 
+在以下情况阅读本文件：你要修改 `web/index.html` 时。这里写了它和 demo 的 `01-main` 有什么不同、页面从哪里读线索数据、怎么预览。第 2a 块的交接记录就是本文件。
+
 英文原文：`live-agent-notes.md`（AI 只读写英文版）。方案：`../docs/plan.md`。
 
 这个页面在 2026 年 12 月 22 日从 Nick 的 demo `../../demos/nick/versions/01-main/index.html` 复制而来，先放在 `demos/nick/versions/03-live-agent/`，当天移到这里。代码里的改动仍标着 `03-live-agent`。

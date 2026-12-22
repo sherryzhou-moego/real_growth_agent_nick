@@ -22,6 +22,7 @@
 | **`docs/handover/`：搭建会话留下的交接说明** | |
 | `docs/handover/piece-1-handover.md` | 要改快照、`check` 或线索监控（第 1 块）时读，或需要第 1 块发现的数据陷阱时读：同意相关的列、消息代码、不能依赖的表。 |
 | `docs/handover/piece-2b-handover.md` | 要改本地服务器、`state.json` 或页面展示真实线索的方式（第 2b 块）时读，或开始第 3a 块时读。 |
+| `docs/handover/piece-3a-handover.md` | 在以下情况阅读本文件：你要修改流程或规矩文件、台账、某条护栏或 plan 命令（第 3a 块）时，或开始做第 3b 块时。 |
 | `docs/handover/lead-definition-finding.md` | 需要了解“线索”和“已预约”是怎么定义出来、怎么和演示页数字对上的这段经过时读；现行定义在 `growth-agent-runtime/core/leads.py` 的开头。 |
 | `docs/handover/services-research-handover.md` | 只需要服务调研的简短版（行过滤条件、陷阱、关键数量），不想打开完整的 `growth-agent-runtime/docs/services-research.md` 时读。 |
 | **`knowledge/`：agent 知道的、不属于某一家店的知识** | |
