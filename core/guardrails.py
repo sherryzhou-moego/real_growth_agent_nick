@@ -24,13 +24,14 @@ A check returns a list of `Block`; an empty list means allowed. Each block names
   double_booking  a local booking must fit a computed open slot and takes it (`check_booking`,
                 piece 4). The open slots are computed in core/slots.py from appointments that are
                 not cancelled; the ledger repeats the check inside its INSERT (Ledger.add_booking)
-  catalog       the booking half only (`check_booking`): the service must be in the shop's catalog
+  catalog       the booking half (`check_booking`): the service must be in the shop's catalog
                 and the staff member's role must be one that performs it, so a groom is never
-                booked with a bather. The price half (a quoted price equals a catalog price) is
-                piece 7a's, when there are quotes
+                booked with a bather. The price half (`check_quote`, piece 7a): every price in a
+                reply must equal a catalog price of a service or of an add-on a customer may be
+                offered; a discount is never promised. It runs on every reply before it is stored
+                as delivered (core/conversation.py)
 
-Not here yet, because what they check does not exist yet: the price half of catalog only (piece 7a,
-needs quotes), outgoing check (piece 5, needs model requests).
+The outgoing check (plan 1.7, last row) is core/outgoing.py: it guards requests to the model, not messages.
 """
 import re
 from dataclasses import dataclass
@@ -178,6 +179,36 @@ def check_reply(lead, turns, suppressed=(), state=None):
     return blocks, ("hand_off" if not blocks and turns >= MAX_TURNS else None)
 
 
+_AMOUNT = re.compile(r"\$\s?(\d+(?:,\d{3})*(?:\.\d{1,2})?)|(?<![\w.])(\d+(?:\.\d{1,2})?)\s?(?:dollars?|bucks|usd)\b", re.I)
+_DISCOUNT = re.compile(r"\d+\s?%\s?(?:off|discount)|\bhalf[ -]price\b|\bfor free\b|\bfree of charge\b|\bon the house\b", re.I)
+_PERSON = re.compile(r"\b(?:talk|speak|chat)(?:ing)? (?:to|with) (?:a |an |the |some)?(?:real |actual |live )?"
+                     r"(?:person|human|someone|somebody|manager|owner|staff|groomer)\b|\b(?:real|actual|live) (?:person|human)\b"
+                     r"|\bcall me\b|\bhave (?:someone|somebody) call\b", re.I)
+
+
+def quoted_amounts(text) -> list:
+    """Every money amount a message states: "$80", "$ 80.00", "80 dollars"."""
+    return [float((a or b).replace(",", "")) for a, b in _AMOUNT.findall(text or "")]
+
+
+def check_quote(text, prices) -> list:
+    """The price half of "catalog only" (plan 1.7). prices = core.catalog.quotable_prices(...): the listed
+    price of every service and of every add-on a customer may be offered. A reply that states any other
+    amount, or promises a discount or something free, is blocked. Run on every reply before it is delivered."""
+    blocks = []
+    if any(a not in prices for a in quoted_amounts(text)):
+        blocks.append(Block("catalog", "price_not_in_catalog"))
+    if _DISCOUNT.search(text or ""):
+        blocks.append(Block("catalog", "invented_discount"))
+    return blocks
+
+
+def asks_for_person(text) -> bool:
+    """True when an incoming message asks for a person in plain words (plan 1.7: hand off at once).
+    Anything said in other words, and every complaint, is the model's judgment (`hand_off`)."""
+    return bool(_PERSON.search(text or ""))
+
+
 def check_booking(booking, free, service=None, staff_role=None, roles=(), lead=None, suppressed=()) -> list:
     """A local booking (plan 1.7: no double booking, and the booking half of catalog only).
 
@@ -206,6 +237,10 @@ def check_booking(booking, free, service=None, staff_role=None, roles=(), lead=N
 REASON_LABELS = {
     "slot_not_open": "This time is not open: it is taken, outside the hours, in the past or more than 14 days ahead",
     "unknown_service": "The service is not in the shop's catalog",
+    "price_not_in_catalog": "The reply states a price that is not a catalog price",
+    "invented_discount": "The reply promises a discount or something free",
+    "max_turns": "8 customer messages: handed off to a person",
+    "asks_for_a_person": "The customer asked for a person",
     "staff_cannot_perform": "This staff member's role does not perform this service",
     "no_text_permission": "No permission for marketing texts on file, so no call or text is drafted",
     "no_email_permission_or_address": "No email permission, or no address on file",

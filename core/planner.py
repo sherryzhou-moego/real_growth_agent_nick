@@ -66,6 +66,7 @@ def evaluate(monitor: dict, led: ledger.Ledger, content: Content, tz) -> dict:
     as_of = _epoch(monitor["as_of_utc"])
     by_id = {x["customer_id"]: x for x in monitor["leads"]}
     events, suppression = led.events(), led.suppression()
+    wrote = led.last_inbound()          # piece 7a: when the customer last wrote in a conversation (simulated or typed)
     history = {}
     for m in led.messages():
         history.setdefault(m["customer_id"], []).append(m)
@@ -94,7 +95,11 @@ def evaluate(monitor: dict, led: ledger.Ledger, content: Content, tz) -> dict:
         elif mine and mine[-1]["status"] == "rejected" and not (mine[-1]["reason"] or "").startswith(GUARDRAIL_REJECT):
             d.update(status="rejected", step=mine[-1]["step"], channel=mine[-1]["channel"], message=mine[-1])
         else:
-            step, due_at = next_step(lead, state, mine, content) if state in leads.OPEN_STATES else (None, None)
+            # The conversation log moves "last customer message", so the "replied, then quiet" step
+            # follows a simulated reply too. The lead's real entry is not changed.
+            seen = lead if lead is None or cid not in wrote else {
+                **lead, "last_inbound_at": max(wrote[cid], lead.get("last_inbound_at") or 0)}
+            step, due_at = next_step(seen, state, mine, content) if state in leads.OPEN_STATES else (None, None)
             if step is None:
                 blocks = guardrails.check_lead(lead, suppression.get(cid, ()))
                 d.update(status="blocked" if blocks else "ended" if state in guardrails.ENDED_STATES else "finished", blocks=blocks)

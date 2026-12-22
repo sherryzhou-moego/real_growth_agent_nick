@@ -21,6 +21,10 @@ Tables (piece 3a; later pieces add the conversation log, bookings, tags and prop
                    tags carry its origin and never replace the real ones
   tag_proposals    a new tag the tagger proposed for a lead; it applies only after the user accepts it
   lead_clock       a lead's own clock, once code has advanced it (plan 1.4); absent = the as-of time
+  conversation_messages  the conversation log (piece 7a): every delivered timed message, reply, customer
+                   message and system line of a simulated or typed conversation, in time order
+  conversations    one row per lead with a conversation: open or ended, how it ended, what it settled
+                   (weight, service), and the simulated customer's persona
   meta             schema version and the snapshot this ledger belongs to
 
 Rules kept here:
@@ -30,7 +34,8 @@ Rules kept here:
 - No names, phones or emails: leads are customer ids and message text keeps its placeholders.
 - A ledger belongs to one snapshot. When a new pull changes the as-of time, the old file is moved
   to state-<as-of>.sqlite and a clean one is started (plan 1.6).
-- Nothing here sends anything. `delivered` will mean "handed to the customer simulator" (piece 7a).
+- Nothing here sends anything. `delivered` means "handed to the customer simulator" (piece 7a): a row
+  in the conversation log, read by the simulator call or by the user typing as the customer.
 
 After any change, state.json must be rewritten so the page sees it. Use `session(shop)`:
 
@@ -55,10 +60,18 @@ USER_REJECT = "user: "                 # prefix of timed_messages.reason when th
 REWRITTEN = "rewritten: "              # prefix when a rewrite replaced it (piece 5 writes the new draft)
 BOOKING_ORIGINS = ("simulated", "typed")  # a local booking is never real
 BOOKING_STATUSES = ("booked", "cancelled")
-SCHEMA_VERSION = "6"
+SCHEMA_VERSION = "7"
 # Columns added to timed_messages after version 1; added to an older file on open (`_migrate`).
+# sim = 1: queued by a simulation run on a lead's own clock (piece 7a), so `reset_simulated` may remove it.
 _ADDED_COLUMNS = {"original_text": "TEXT", "rewrite_requested": "INTEGER NOT NULL DEFAULT 0", "rewrite_of": "INTEGER",
-                  "agent_note": "TEXT"}
+                  "agent_note": "TEXT", "sim": "INTEGER NOT NULL DEFAULT 0",
+                  "planned_send_at": "INTEGER"}       # send_at before a simulation run delivered it; reset puts it back
+ACTOR_SIMULATE = "simulate"            # `simulate --auto-approve` approved it, not the user
+SENDERS = ("agent", "customer", "system")
+# What a conversation row is: a delivered timed message, a reply, a customer's message, or a system line
+# ("opt-out recorded", "handed off", "call not answered").
+MESSAGE_KINDS = ("timed", "reply", "message", "system")
+CONVERSATION_STATUSES = ("open", "ended")
 # How a model call ended (piece 5). Only `written` and `ask_owner` changed a draft.
 CALL_OUTCOMES = ("written", "ask_owner", "invalid", "refused", "failed", "model_refusal")
 
@@ -197,6 +210,32 @@ CREATE TABLE IF NOT EXISTS tag_proposals (          -- a tag that is not on the 
     decided_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS lead_clock (customer_id INTEGER PRIMARY KEY, now INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS conversation_messages (  -- piece 7a: the conversation log, every message in time order
+    id INTEGER PRIMARY KEY,
+    customer_id INTEGER NOT NULL,
+    at INTEGER NOT NULL,                            -- on the lead's own clock
+    sender TEXT NOT NULL CHECK (sender IN {SENDERS}),
+    kind TEXT NOT NULL CHECK (kind IN {MESSAGE_KINDS}),
+    channel TEXT NOT NULL DEFAULT 'text',
+    text TEXT NOT NULL,                             -- keeps its placeholders: no names
+    origin TEXT NOT NULL CHECK (origin IN {BOOKING_ORIGINS}),   -- simulated or typed, never real
+    timed_message_id INTEGER,                       -- kind timed: the approved timed message that was delivered
+    action TEXT NOT NULL DEFAULT '',                -- what the agent did with this row: book_slot, hand_off, ...
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS conversation_messages_lead ON conversation_messages (customer_id);
+CREATE TABLE IF NOT EXISTS conversations (          -- piece 7a: one row per lead that has a conversation
+    customer_id INTEGER PRIMARY KEY,
+    origin TEXT NOT NULL CHECK (origin IN {BOOKING_ORIGINS}),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN {CONVERSATION_STATUSES}),
+    outcome TEXT NOT NULL DEFAULT '',               -- how it ended: booked, handed_off, opted_out, declined, ...
+    persona TEXT NOT NULL DEFAULT '',               -- the simulated customer, JSON. Only the simulator call reads it
+    weight_lbs INTEGER,                             -- what the conversation settled (plan 1.5 `wanted_service`)
+    family TEXT NOT NULL DEFAULT '',
+    service_key TEXT NOT NULL DEFAULT '',
+    silences INTEGER NOT NULL DEFAULT 0,            -- contacts the simulated customer left unanswered
+    updated_at INTEGER NOT NULL
+);
 """
 
 
@@ -268,6 +307,10 @@ class Ledger:
             out.setdefault(r["customer_id"], []).append(
                 {"customer_id": r["customer_id"], "kind": "agent_message", "origin": r["origin"], "at": r["send_at"],
                  "step": r["step"], "outcome": r["outcome"]})
+        # The conversation log (piece 7a): a customer's message counts as a reply, with its origin.
+        for r in self.con.execute("SELECT customer_id, origin, at FROM conversation_messages WHERE sender = 'customer' ORDER BY at, id"):
+            out.setdefault(r["customer_id"], []).append(
+                {"customer_id": r["customer_id"], "kind": "inbound", "origin": r["origin"], "at": r["at"]})
         if origins is not None:
             out = {cid: [e for e in evs if e["origin"] in origins] for cid, evs in out.items()}
         return {cid: sorted(evs, key=lambda e: e["at"]) for cid, evs in out.items() if evs}
@@ -311,12 +354,14 @@ class Ledger:
         return cur.lastrowid
 
     def add_message(self, customer_id, step, channel, text, send_at, due_at=None, consent_tier=None,
-                    origin="simulated", status="draft", written_by="template") -> int:
+                    origin="simulated", status="draft", written_by="template", sim=False) -> int:
+        """sim: queued by a simulation run on the lead's own clock (piece 7a), not by `plan` on the as-of time."""
         now = int(time.time())
         cur = self.con.execute(
             "INSERT INTO timed_messages (customer_id, step, channel, text, status, origin, consent_tier, due_at, send_at, "
-            "written_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (customer_id, step, channel, text, status, origin, consent_tier, due_at, int(send_at), written_by, now, now))
+            "written_by, created_at, updated_at, sim) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (customer_id, step, channel, text, status, origin, consent_tier, due_at, int(send_at), written_by, now, now,
+             1 if sim else 0))
         self._wrote()
         return cur.lastrowid
 
@@ -462,7 +507,10 @@ class Ledger:
         so a conversation's tags never overwrite the tags from real history (plan 1.9)."""
         now = int(time.time())
         self.con.execute("DELETE FROM lead_tags WHERE customer_id = ? AND origin = ?", (customer_id, origin))
-        rows = [(customer_id, t["tag"], t.get("confidence") or "", t.get("evidence_message_id"), origin, "", now) for t in tags]
+        # note: for a conversation's tag, "conversation message <id>": its evidence is a row of the
+        # conversation log, not a snapshot message, so evidence_message_id stays empty (piece 7a).
+        rows = [(customer_id, t["tag"], t.get("confidence") or "", t.get("evidence_message_id"), origin, t.get("note") or "", now)
+                for t in tags]
         rows = rows or [(customer_id, "no_signal", "", None, origin, note, now)]
         self.con.executemany("INSERT INTO lead_tags (customer_id, tag, confidence, evidence_message_id, origin, note, created_at) "
                              "VALUES (?,?,?,?,?,?,?)", rows)
@@ -559,12 +607,88 @@ class Ledger:
                          (customer_id, int(now)))
         self._wrote()
 
+    # ── the conversation log (piece 7a) ──
+    def say(self, customer_id, sender, kind, text, at, origin="simulated", channel="text", timed_message_id=None,
+            action="") -> int:
+        """One row of the conversation log. Nothing is sent: a row is all a message ever is."""
+        cur = self.con.execute(
+            "INSERT INTO conversation_messages (customer_id, at, sender, kind, channel, text, origin, timed_message_id, action, "
+            "created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (customer_id, int(at), sender, kind, channel, text, origin, timed_message_id, action, int(time.time())))
+        self._wrote()
+        return cur.lastrowid
+
+    def conversation(self, customer_id) -> list:
+        return [dict(r) for r in self.con.execute(
+            "SELECT * FROM conversation_messages WHERE customer_id = ? ORDER BY at, id", (customer_id,))]
+
+    def turns(self, customer_id) -> int:
+        """How many messages the customer wrote in the conversation (plan 1.7: at 8 the lead is handed off)."""
+        return self.con.execute("SELECT COUNT(*) FROM conversation_messages WHERE customer_id = ? AND sender = 'customer'",
+                                (customer_id,)).fetchone()[0]
+
+    def last_inbound(self) -> dict:
+        """{customer_id: when the customer last wrote in a conversation}, for the playbook's "replied, then quiet" step."""
+        return dict(self.con.execute("SELECT customer_id, MAX(at) FROM conversation_messages WHERE sender = 'customer' "
+                                     "GROUP BY customer_id").fetchall())
+
+    def talk(self, customer_id):
+        row = self.con.execute("SELECT * FROM conversations WHERE customer_id = ?", (customer_id,)).fetchone()
+        return dict(row) if row else None
+
+    def talks(self) -> list:
+        return [dict(r) for r in self.con.execute("SELECT * FROM conversations ORDER BY customer_id")]
+
+    def set_talk(self, customer_id, origin="simulated", **fields):
+        """Create or update a lead's conversation row. fields: status, outcome, persona, weight_lbs, family,
+        service_key, silences."""
+        allowed = {"status", "outcome", "persona", "weight_lbs", "family", "service_key", "silences"}
+        if set(fields) - allowed:
+            raise ValueError(f"unknown conversation field {sorted(set(fields) - allowed)}")
+        now = int(time.time())
+        self.con.execute("INSERT OR IGNORE INTO conversations (customer_id, origin, updated_at) VALUES (?,?,?)",
+                         (customer_id, origin, now))
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        self.con.execute(f"UPDATE conversations SET {sets + ', ' if sets else ''}updated_at = ? WHERE customer_id = ?",
+                         list(fields.values()) + [now, customer_id])
+        self._wrote()
+
+    def deliver(self, message_id, at, outcome="delivered") -> bool:
+        """An approved timed message is handed to the simulated customer (plan 1.3 step 5). Nothing is sent.
+        False when the message is not approved."""
+        cur = self.con.execute("UPDATE timed_messages SET status = 'delivered', outcome = ?, "
+                               "planned_send_at = COALESCE(planned_send_at, send_at), send_at = ?, updated_at = ? "
+                               "WHERE id = ? AND status = 'approved'", (outcome, int(at), int(time.time()), message_id))
+        if cur.rowcount != 1:
+            self.con.rollback()
+            return False
+        self._wrote()
+        return True
+
     def reset_simulated(self):
-        """Clear simulated and typed rows and nothing else, so a run can be repeated (plan 1.6)."""
-        for table in ("timed_messages", "message_actions", "lead_events", "guardrail_hits", "bookings", "lead_tags",
-                      "tag_proposals"):
+        """Put the simulation back to its start, so a run can be repeated (plan 1.6): every conversation,
+        booking, opt-out, hand-off, tag and clock of origin simulated or typed goes.
+
+        What the user did is never removed. A timed message that `plan` queued stays, with the wording it
+        has; one a simulation run queued (`sim`) goes unless the user acted on it. A message the simulation
+        approved or delivered goes back to where the user left it: `draft`, or the status after the user's
+        own last action. The user's actions, the feedback file, real tags, tag proposals from real history,
+        the tag list, the model log and the lead tokens are not touched.
+        """
+        for table in ("lead_events", "guardrail_hits", "bookings", "lead_tags", "tag_proposals", "conversation_messages",
+                      "conversations"):
             self.con.execute(f"DELETE FROM {table} WHERE origin IN ('simulated', 'typed')")
         self.con.execute("DELETE FROM lead_clock")
+        self.con.execute("DELETE FROM message_actions WHERE actor <> ?", (ACTOR_USER,))
+        self.con.execute("DELETE FROM timed_messages WHERE sim = 1 AND id NOT IN (SELECT message_id FROM message_actions)")
+        now = int(time.time())
+        for m in self.messages():
+            mine = self.actions(m["id"])
+            before = mine[-1]["status_after"] if mine else "draft"
+            if m["status"] == "delivered" or (m["status"] == "approved" and before != "approved"):
+                self.con.execute("UPDATE timed_messages SET status = ?, outcome = NULL, send_at = COALESCE(planned_send_at, send_at), "
+                                 "updated_at = ? WHERE id = ?", (before, now, m["id"]))
+        self.con.execute("UPDATE timed_messages SET planned_send_at = NULL")
         self._wrote()
 
     def close(self):

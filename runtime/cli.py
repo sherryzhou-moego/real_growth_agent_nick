@@ -155,7 +155,29 @@ def _add_tags(sub):
     p.set_defaults(func=run)
 
 
-COMMANDS = [_add_snapshot, _add_check, _add_leads, _add_plan, _add_write, _add_tags, _add_slots, _add_serve]
+def _add_simulate(sub):
+    p = sub.add_parser("simulate", help="conversations with simulated customers: about 20 of the task's leads, each played on its "
+                                        "own clock until it books, declines, opts out, is handed off or goes quiet. Needs the API "
+                                        "key. Nobody is contacted: every message is a local row")
+    p.add_argument("--auto-approve", action="store_true", help="approve each waiting timed message for the simulation, so a full "
+                                                               "run finishes unattended (recorded as the simulation's, not yours)")
+    p.add_argument("--reset", action="store_true", help="put the simulation back to its start: conversations, simulated bookings, "
+                                                        "opt-outs, hand-offs and tags go; your own actions, real tags and the model log stay")
+    p.add_argument("--limit", type=int, help="play at most this many leads in this run")
+    p.add_argument("--attitude", metavar="KEY", help="play only the leads with this attitude (a key of attitudes.yaml)")
+    p.add_argument("--dry-run", action="store_true", help="show which leads would be simulated, as counts; call nothing, write nothing")
+
+    def run(args):
+        from core import simulator
+        shop = load_shop(args.shop)
+        if args.reset:
+            return simulator.reset(shop)
+        return simulator.run(shop, auto_approve=args.auto_approve, limit=args.limit, attitude=args.attitude, dry_run=args.dry_run)
+
+    p.set_defaults(func=run)
+
+
+COMMANDS = [_add_snapshot, _add_check, _add_leads, _add_plan, _add_write, _add_tags, _add_slots, _add_simulate, _add_serve]
 
 
 def main(argv=None):

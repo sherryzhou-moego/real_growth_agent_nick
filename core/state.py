@@ -110,7 +110,10 @@ def message_state(m) -> tuple:
         return (("rewrite", "You asked for a rewrite. The agent writes a new draft, which then waits for your approval again")
                 if m.get("rewrite_requested") else ("draft", "Draft waiting for your approval"))
     if m["status"] == "approved":
-        return "approved", "Approved by you. Not delivered: there is no customer simulator yet, and nothing is ever sent"
+        return "approved", "Approved. Not delivered yet: `simulate` hands it to the simulated customer; nothing is ever sent"
+    if m["status"] == "delivered":
+        return "delivered", ("Delivered to the simulated customer: the call was not answered" if m.get("outcome") == "no_answer"
+                             else "Delivered to the simulated customer. Nothing was sent")
     if m["status"] == "rejected":
         if reason.startswith("guardrail:"):
             return "withdrawn", "Withdrawn: a guardrail blocks this message"

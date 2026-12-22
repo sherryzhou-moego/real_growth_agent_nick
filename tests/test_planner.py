@@ -124,10 +124,11 @@ class Ledger(unittest.TestCase):
         led.add_event(1, "opt_out", "real", at=1)
         led.add_event(2, "opt_out", "simulated", at=1)
         led.add_event(3, "opt_out", "typed", at=1)
-        led.add_message(2, "first_call", "call", "hi", send_at=1)
+        led.add_message(2, "first_call", "call", "hi", send_at=1)                 # queued by `plan`: it stays
+        led.add_message(2, "day_7_text", "text", "hi", send_at=1, sim=True)       # queued by a simulation run: it goes
         led.reset_simulated()
         self.assertEqual(led.suppression(), {1: {"real"}})
-        self.assertEqual(led.messages(), [])
+        self.assertEqual([(m["step"], m["status"]) for m in led.messages()], [("first_call", "draft")])
 
     def test_a_new_snapshot_archives_the_old_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:

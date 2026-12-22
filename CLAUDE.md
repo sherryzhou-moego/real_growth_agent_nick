@@ -39,6 +39,7 @@ From this folder, with the virtual environment (`python3 -m venv .venv && .venv/
 .venv/bin/python -m runtime write               # the model writes the waiting drafts (needs the key saved in the page); --dry-run calls nothing
 .venv/bin/python -m runtime tags                # lead tags, counts only. --propose: tag list from 200 threads; --approve; --run: tag the leads; --review: 30 to check (--dry-run calls nothing)
 .venv/bin/python -m runtime slots --days 14     # open first-visit times and the backtest, from the snapshot (--service KEY; --book, --cancel: local test bookings)
+.venv/bin/python -m runtime simulate            # conversations with simulated customers (needs the key). --auto-approve: run all to an end; --reset: back to the start; --dry-run, --limit N, --attitude KEY
 .venv/bin/python -m runtime serve               # the page on http://127.0.0.1:8775/ (runs plan first; --port N, --no-rebuild)
 .venv/bin/python -m unittest discover -s tests  # tests; they never touch Redshift or a model (the model client is a stub)
 ```
@@ -58,9 +59,9 @@ core/         code
   shop.py, db.py, queries.py, snapshot.py, check.py    shop config, the Redshift door, the pull
   leads.py      lead definitions, states, funnel (reads the snapshot only)
   content.py    loads the shop's playbook, rules and templates
-  catalog.py    loads the shop's services.yaml: a service's length and who may perform it
+  catalog.py    loads the shop's services.yaml: a service's length, who may perform it, its price (`get_service_prices`)
   guardrails.py every guardrail
-  ledger.py     state.sqlite: timed messages, the user's actions on them, events, suppression list, bookings
+  ledger.py     state.sqlite: timed messages, the user's actions on them, events, suppression list, bookings, the conversation log
   planner.py    `plan`: which lead is due which step
   slots.py      `slots`: open slots computed from the snapshot, and the backtest
   bookings.py   book and cancel a local booking (simulated or typed, never real); runs the guardrails
@@ -73,10 +74,12 @@ core/         code
   tools.py      the read tools of plan 1.5 as code: lead card as a token, open slots, shop rules, memory
   writer.py     `write`: the model writes or rewrites a waiting draft; checks the answer; logs every call
   tags.py       `tags`: the tag list from sampled threads, tagging of leads, the review file; drops sensitive tags
+  conversation.py  the agent's side of a conversation: one incoming message, live tags, the reply call and its actions (reply, book, hand off, opt-out, declined), every reply checked before it is delivered
+  simulator.py  `simulate`: the customer simulator, its personas, each lead's own clock, `--auto-approve`, `--reset`
   state.py      builds state.json, what the page reads
   serve.py      the local server
 tests/        unit tests; the Redshift runner is stubbed
-shops/<shop>/ content, not code: shop.yaml, rules.yaml, services.yaml, tags.yaml (the tag list, once proposed), playbooks/, memory/
+shops/<shop>/ content, not code: shop.yaml, rules.yaml, services.yaml, attitudes.yaml (the simulator's customers), tags.yaml (the tag list, once proposed), playbooks/, memory/
 web/          the local page (index.html) and web/live-agent-notes.md
 data/<shop>/  real data, local only: snapshot.sqlite, state.sqlite, leads.json, state.json, api-key (the user's key), tags-review.html
 ```

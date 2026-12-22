@@ -29,6 +29,7 @@
 | `docs/handover/piece-4-handover.md` | 在以下情况阅读本文件：要改空档的算法、回测、本地预约、"不能重复预约"护栏或 Schedule 页（第 4 块），或者要开始第 7a 块（在对话里预约）。 |
 | `docs/handover/piece-5-handover.md` | 要改模型怎么写定时消息、API 密钥设置、外发检查、模型调用收到什么内容或模型日志（第 5 块）时读；开始后面任何一个要调用模型的块（6、7a、8）时也读。 |
 | `docs/handover/piece-6-handover.md` | 要改标签清单怎么生成、线索怎么打标签、账本里的标签行或线索抽屉里的标签（第 6 块）时读；开始第 7a 块（在对话过程中更新线索标签）时也读。 |
+| `docs/handover/piece-7a-handover.md` | 要改顾客模拟器、回复调用和它的动作、价格护栏、实时标签、线索的时钟或 `simulate --reset`（第 7a 块），或者要开始第 7b 块（在页面里显示对话）时，读这份。 |
 | `docs/handover/lead-definition-finding.md` | 需要了解“线索”和“已预约”是怎么定义出来、怎么和演示页数字对上的这段经过时读；现行定义在 `growth-agent-runtime/core/leads.py` 的开头。 |
 | `docs/handover/services-research-handover.md` | 只需要服务调研的简短版（行过滤条件、陷阱、关键数量），不想打开完整的 `growth-agent-runtime/docs/services-research.md` 时读。 |
 | **`knowledge/`：agent 知道的、不属于某一家店的知识** | |

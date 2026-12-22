@@ -21,7 +21,7 @@ Everything the project needs is here, so the folder can be handed over as one pi
 
 The only thing it uses from outside is `../tools/rsq.sh`, the read-only Redshift script, and only `snapshot` needs it.
 
-## What exists now (pieces 1, 2a, 2b, 3a, 3b, 4, 5 and 6 of the plan)
+## What exists now (pieces 1, 2a, 2b, 3a, 3b, 4, 5, 6 and 7a of the plan)
 
 | Part | What it does |
 |---|---|
@@ -43,13 +43,15 @@ The only thing it uses from outside is `../tools/rsq.sh`, the read-only Redshift
 | Model log (5) | Every call, and every refused request, is a row in the ledger (`model_calls`): exactly what was sent and what came back. The page shows it under Settings |
 | `write` (5) | The same as the page's "Write with the agent" for every waiting draft, from the command line. `write --dry-run` builds each request and runs the outgoing check without calling anything |
 | `tags` (6) | Lead tags, in two steps. `tags --propose`: the model reads 200 message threads, sampled from every customer who wrote something, and writes a tag list to `shops/liberty-dog-spa/tags.yaml` (names, descriptions and counts, never a quoted message) for you to edit and approve (`tags --approve`). `tags --run`: the model tags every lead in the snapshot, and only leads, one call per lead that has messages a person wrote; the other leads get "no signal" with no call. Each tag keeps a confidence and the message behind it. `tags --review` writes 30 tagged leads to a local file for you to check. Messages go to the model scrubbed: no phone, no email, no name. A tag is never about health, money, family, ethnicity or religion: code drops such a tag. Both steps wait for the API key; `--dry-run` shows what would be sent without calling anything |
+| `simulate` (7a) | Conversations, in the command line. A second agent plays the customer for 20 of the task's leads: 8 attitudes (books quickly, asks about price, wants a specific day or groomer, slow to reply, not interested, asks for a person, complains, replies STOP), each at least twice, with every service family covered. Each lead runs on its own clock: the timed message that is due is approved, delivered, and the customer answers; the agent asks the dog's weight and the service, quotes the catalog price, offers open times and books, or hands off, records an opt-out, or notes "not interested". Lead states, bookings and tags follow every message. `--auto-approve` approves each waiting timed message for the simulation so a run finishes on its own; without it a lead stops at its draft and waits for you. `--reset` puts the simulation back to its start and removes nothing you did. Nobody is contacted: every message is a row in the ledger |
+| Price guardrail (7a) | Every reply is checked by code before it is stored as delivered: an amount that is not a catalog price, or a promised discount, is never delivered. The agent is told why and asked again; after four tries the lead is handed to a person |
 | `slots` (4) | Computes the open first-visit times of the next 14 days from the snapshot: staff availability inside the shop's hours, minus booked services and calendar blocks that are not cancelled, minus the local bookings. Prints them by day and staff, then the backtest: how many real booked services start inside the computed availability (pass mark 95%; on the current snapshot 96.9%, so slots are "verified"). It writes nothing |
-| Bookings (4) | A booking is a row in the ledger, marked `simulated` or `typed`, never `real`, and nothing is written to MoeGo. **The same slot cannot be booked twice**: a guardrail checks every booking against the computed open slots and the ledger refuses an overlap. Today a booking is a test made by hand (the Schedule page, or `slots --book`); the agent books from a conversation in a later piece |
+| Bookings (4) | A booking is a row in the ledger, marked `simulated` or `typed`, never `real`, and nothing is written to MoeGo. **The same slot cannot be booked twice**: a guardrail checks every booking against the computed open slots and the ledger refuses an overlap. A booking is a test made by hand (the Schedule page, or `slots --book`) or one the agent made in a simulated conversation (`simulate`) |
 | `serve` | The local server for the page, on 127.0.0.1 only. It rebuilds `leads.json`, runs `plan`, writes `data/liberty-dog-spa/state.json`, then serves `web/` and the page's data. Its only write requests are the four approval actions, the two booking actions (book a test, cancel), saving, testing or removing the API key, and "write this draft", accepted from its own page only. It sends nothing to a customer |
 | Page | `web/index.html`: the local page, copied from the Nick demo `01-main`. Local only, never published. It shows the real leads the agent works on, their states and counts, and the date the data is from. What was changed: `web/live-agent-notes.md` |
-| Tests | 206 tests: the SELECT-only rule, the company scope, the lead definitions, the page's data (`state.json`), the local server, every guardrail (allowed and blocked), the ledger, the plan, every approval action and endpoint with its refusals, open slots, the backtest, bookings and the double-booking guardrail, the outgoing check, the API key file and the model's writing with a stand-in for the model, and the tag list, the tagger and the tags in the page's data |
+| Tests | 246 tests: the SELECT-only rule, the company scope, the lead definitions, the page's data (`state.json`), the local server, every guardrail (allowed and blocked), the ledger, the plan, every approval action and endpoint with its refusals, open slots, the backtest, bookings and the double-booking guardrail, the outgoing check, the API key file and the model's writing with a stand-in for the model, the tag list, the tagger and the tags in the page's data, and the conversations: the price lookup, the price guardrail, each of the agent's actions, the STOP and complaint paths, live tags, the simulator's run and `--reset` |
 
-A model is called only when you saved a key and ask for a draft, press Test, or run `tags --propose` or `tags --run`; the tests never call one. Nothing pulls from Redshift on its own: to see newer data, run `snapshot` again by hand.
+A model is called only when you saved a key and ask for a draft, press Test, or run `tags --propose`, `tags --run` or `simulate`; the tests never call one. Nothing pulls from Redshift on its own: to see newer data, run `snapshot` again by hand.
 
 ## How to run
 
@@ -64,10 +66,12 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # first tim
 .venv/bin/python -m runtime write --dry-run
 .venv/bin/python -m runtime tags
 .venv/bin/python -m runtime slots --days 14
+.venv/bin/python -m runtime simulate --dry-run
 .venv/bin/python -m runtime serve
 .venv/bin/python -m unittest discover -s tests
 ```
 
+- `simulate` plays the simulated customers and needs the API key. `simulate --dry-run` only shows who would be simulated, as counts. `simulate --auto-approve` runs every simulated lead to an end; `--limit 2` plays two leads, `--attitude complains` only the leads with that attitude. `simulate --reset` puts the simulation back to its start. See "Conversations" below.
 - `snapshot` takes about 25 minutes. It builds a new file and swaps it in only when every table succeeded, so a failed run keeps the previous snapshot. After a failure, `snapshot --resume` pulls only the tables that are still missing.
 - `snapshot --only customers,pets` refreshes some tables. `snapshot --list` shows the table names.
 - If it fails with an SSO or token error, run `aws sso login --profile moego` and try again.
@@ -114,6 +118,16 @@ Lead tags (piece 6), from `growth-agent-runtime/`, after a key is saved:
 5. In the page, a lead's drawer shows "Lead tags": each tag with its confidence and origin; click one to see the message behind it. A lead that was not tagged yet says so.
 
 `.venv/bin/python -m runtime tags` with no option prints where things stand, counts only. If the tagger proposes a tag that is not on the list, it is listed there and applies only after `tags --accept KEY`.
+
+Conversations (piece 7a), from `growth-agent-runtime/`, after a key is saved:
+
+1. `.venv/bin/python -m runtime simulate --dry-run`: which 20 leads get a simulated customer, by attitude, service wanted, starting state and source. Nothing is called.
+2. `.venv/bin/python -m runtime simulate`: each simulated lead goes as far as its next timed message. A draft you have not approved stops the lead there ("waiting for your approval"); approve it in the page and run the command again. A message you approved is delivered to the simulated customer and the conversation runs.
+3. `.venv/bin/python -m runtime simulate --auto-approve`: the same, but every waiting timed message of a simulated lead is approved for the simulation, so all 20 run to an end unattended. **This uses up your waiting drafts for those leads** until you reset: they show as delivered, and the approval is recorded as the simulation's, not yours.
+4. It prints counts only: how each conversation ended, the lead states before and after with the simulation laid over the real ones, simulated bookings, tag rows, and the model calls with their tokens. The real funnel and task counts never move. Simulated bookings show on the Schedule page.
+5. `.venv/bin/python -m runtime simulate --reset`: conversations, simulated bookings, opt-outs, hand-offs, tags and clocks go, and each timed message goes back to where you left it (a draft, or approved if you approved it). Your own approvals, edits, comments and rejections, the feedback file, real tags, the tag list and the model log stay.
+
+Live tags need the approved tag list (`tags --approve`); without it the conversations run and no tag is written. The page does not show the conversations yet: that is piece 7b.
 
 Approving a draft:
 

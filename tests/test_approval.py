@@ -126,10 +126,12 @@ class LedgerTransitions(unittest.TestCase):
         self.assertEqual(planner.apply(self.led, plan, CONTENT)["queued"], {})
         self.led.act(new, "approve")                             # the new draft waits again, and can be approved
 
-    def test_reset_clears_the_actions_too(self):
+    def test_reset_keeps_what_the_user_did(self):
+        # Piece 7a: `simulate --reset` clears the simulation, never the user's own approvals.
         self.led.act(self.a, "approve")
         self.led.reset_simulated()
-        self.assertEqual((self.led.actions(), self.led.messages()), ([], []))
+        self.assertEqual([(a["action"], a["actor"]) for a in self.led.actions()], [("approve", "user")])
+        self.assertEqual(self.led.message(self.a)["status"], "approved")
 
     def test_a_ledger_file_from_piece_3a_gets_the_new_columns(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -119,6 +119,7 @@ quoting:
   price_change: "List prices rose between 2026-02 and 2026-04. Rows below list fell from 98% (2026-01) to 3% (2026-05). Never quote a pre-2026-05 price."
   website_pricing_notice: "Prices are based on time, coat condition, breed and individual care needs. Extra time for matting, breed-specific cuts, behaviour or comfort accommodations may add charges."
   say_when_quoting: "Quote the listed price for the weight band as 'from $X'; add that matting, behaviour or special cuts can add to it on the day."
+  borderline_lbs: 3    # the "about 3 lbs" of the next line, as a number code can read (core/catalog.py)
   borderline_weight: "A dog within about 3 lbs of a band edge: quote both bands and say the shop confirms at drop-off."
   unknown_weight: "Ask for the weight. If the customer does not know, give the range for the family ($80 to $180 groom, $45 to $120 bath) and do not book a tier."
 

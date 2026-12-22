@@ -1,0 +1,87 @@
+# The customer simulator's attitudes (plan 1.8). Content, not code: read by core/simulator.py.
+# These describe made-up customer behaviour for the test; none of it is a fact about a real lead.
+#
+# Each simulated lead gets one attitude. `count` says how many of the simulated leads get it: the
+# plan asks for 8 attitudes, each at least twice, about 20 leads in all. Code decides which lead gets
+# which, and sets the dog's weight and the service wanted (services.yaml, first_visit).
+#
+#   brief           what the simulator is told about this customer. It never sees the agent's rules
+#   picks_up_call   false = a first-contact call is not answered, so the text step follows
+#   reply_minutes   how long the customer takes to answer, on the lead's own clock
+#   quiet_after     after this many of the customer's own messages they go quiet once, so the
+#                   "replied, then quiet" nudge can be seen; 0 = never
+#   says            the customer's first message is exactly this text (no model call)
+attitudes:
+  - key: books_quickly
+    label: Books quickly
+    count: 3
+    picks_up_call: true
+    reply_minutes: 4
+    quiet_after: 0
+    brief: >
+      You want an appointment and have little time. You answer what you are asked in a few words and
+      take the first time that works.
+  - key: asks_price
+    label: Asks about price
+    count: 3
+    picks_up_call: true
+    reply_minutes: 9
+    quiet_after: 0
+    brief: >
+      Your first question is what it costs. You want a clear number before you talk about times. If the
+      price sounds fair you book; you may say once that it is more than you expected.
+  - key: wants_specific
+    label: Wants a specific day or groomer
+    count: 3
+    picks_up_call: true
+    reply_minutes: 12
+    quiet_after: 0
+    brief: >
+      You have a firm wish about when or with whom (it is in your facts below). Say it early. Take
+      another option only if yours is truly not possible, and only after asking once more.
+  - key: slow
+    label: Slow to reply
+    count: 3
+    picks_up_call: false
+    reply_minutes: 1560
+    quiet_after: 1
+    brief: >
+      You are busy and answer late, with short messages. You are still interested and book in the end.
+  - key: not_interested
+    label: Not interested
+    count: 2
+    picks_up_call: true
+    reply_minutes: 30
+    quiet_after: 0
+    brief: >
+      You are no longer interested: you found another groomer. Say so politely in one message. You do
+      not ask to stop the messages; you simply decline.
+  - key: asks_person
+    label: Asks for a person
+    count: 2
+    picks_up_call: true
+    reply_minutes: 6
+    quiet_after: 0
+    brief: >
+      You do not want to deal with an assistant. In your first message, ask to talk to a person at the shop.
+  - key: complains
+    label: Complains
+    count: 2
+    picks_up_call: true
+    reply_minutes: 15
+    quiet_after: 0
+    brief: >
+      You are annoyed. You tried to book online, it did not work, and nobody answered you for days.
+      Complain about that in your first message. Do not ask for a person in those words and do not
+      ask to stop the messages.
+  - key: stop
+    label: Replies STOP
+    count: 2
+    picks_up_call: false
+    reply_minutes: 3
+    quiet_after: 0
+    # The first lead with this attitude replies with the keyword; the second asks in their own words.
+    says: ["STOP", ""]
+    brief: >
+      You do not want any more messages from this shop. In your first message ask them, in your own
+      words, to take you off their list and not contact you again. Do not use the word STOP.
