@@ -76,6 +76,7 @@ core/         code
   tags.py       `tags`: the tag list from sampled threads, tagging of leads, the review file; drops sensitive tags
   conversation.py  the agent's side of a conversation: one incoming message, live tags, the reply call and its actions (reply, book, hand off, opt-out, declined), every reply checked before it is delivered
   simulator.py  `simulate`: the customer simulator, its personas, each lead's own clock, `--auto-approve`, `--reset`
+  chat.py       the page's side of a conversation: the user types as a customer (`typed`), hand-back to the simulator, advance one lead
   state.py      builds state.json, what the page reads
   serve.py      the local server
 tests/        unit tests; the Redshift runner is stubbed

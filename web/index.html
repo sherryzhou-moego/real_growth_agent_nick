@@ -2296,6 +2296,14 @@
   .lm-text { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; line-height: 17px; color: var(--n-700); margin-top: 3px; }
   .lm-text b { color: var(--n-900); font-weight: 600; }
   .lm-empty { padding: 16px 18px; font-size: 13px; color: var(--n-600); }
+  /* 03-live-agent (piece 7b): the lead drawer's Overview and Chat tabs, and the Chat tab (bubbles, system lines, the box) */
+  .lc-tabs { display: flex; gap: 4px; padding: 0 18px; border-bottom: 1px solid var(--n-300); flex: none; }
+  .lc-tab { padding: 9px 10px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--n-600); cursor: pointer; }
+  .lc-tab.on { color: var(--n-900); border-bottom-color: var(--brand-600); }
+  .td-body.lc-body { gap: 8px; padding-bottom: 14px; }
+  .lc-body .sms-bubble.draft { border: 1px dashed var(--n-400); }
+  .lc-sys { align-self: center; text-align: center; font-size: 11.5px; line-height: 16px; color: var(--n-600); }
+  .lc-foot { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 18px 14px; border-top: 1px solid var(--n-300); }
   /* 03-live-agent (piece 5): the Settings card's log of what went to the model */
   .lk-call { font-size: 12.5px; line-height: 17px; color: var(--n-800); }
   .lk-call summary { cursor: pointer; padding: 4px 0; }
@@ -2975,7 +2983,9 @@
     sched: { pick: null, lead: '', busy: false, note: null },      // piece 4: the Schedule page's picked open time
     // piece 5: the API key setting (never the key itself: only "set" and its last four characters) and the model's writing
     key: { loaded: false, set: false, last4: '', model: '', busy: null, note: null, value: '', log: null },
-    write: { id: null, all: null, last: null, why: null } };
+    write: { id: null, all: null, last: null, why: null },
+    // piece 7b: the Chat tab. value = what is being typed as the customer; busy = the request under way { who, what, text }; note = { who, text }
+    chat: { value: '', busy: null, note: null, seen: '' } };
   const LIVE_SAY = { staff_text: ['Texted by your team', 'Your team · text'], auto_text: ['Automatic text from MoeGo', 'MoeGo automation · text'] };
   function liveEntry(l, e) {
     if (e.kind === 'created') return say('ok', `New lead · ${esc(l.source_label)}`, 'grey');
@@ -2984,8 +2994,90 @@
     const [what, by] = LIVE_SAY[e.kind] || ['Message', 'Message'];
     return say('text', what, 'grey', ...(text ? [['rout', by, text]] : []));
   }
+  /* ── 03-live-agent (piece 7b): conversations. state.json gives each lead `chat` (the conversation log: the agent's delivered
+     timed messages and replies, the customer's messages, system lines; each row simulated or typed, never real) and `talk`
+     (open or ended, paused, whether a simulated customer plays this lead). The drawer has two tabs:
+       Overview  as before; the "In this task" timeline gets one line per chat row (liveChatEntry), so it sums the conversation up
+       Chat      the whole history as bubbles, real messages included, each with time, channel and origin, and the box where the
+                 user types as this customer (liveChatHtml)
+     Three requests (core/serve.py, core/chat.py): POST /api/leads/<id>/say, /hand-back, /advance. Nobody is contacted. */
+  const liveDay = s => { const d = new Date(s.replace(' ', 'T')); return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`; };
+  const LIVE_CHAT_ACT = { book_slot: 'Booked a time', hand_off: 'Handed off to a person', mark_declined: 'Closed as not interested', send_link: 'Sent the booking link' };
+  const LIVE_CHAT_RESULT = { waiting_for_approval: 'A draft now waits for your approval, on the Overview tab.', paused: 'The simulator is paused for this lead.', went_quiet: 'The simulated customer went quiet.', no_reply: 'The simulated customer did not reply.' };
+  // One timeline line for a row of the conversation log; it opens to the message.
+  function liveChatEntry(l, c) {
+    const text = esc(c.text || ''), o = esc(c.origin), ch = esc(c.channel);
+    if (c.sender === 'system') return say('ok', `${cap(text)} · ${o}`, 'grey');
+    if (c.sender === 'customer') return say('text', `${esc(l.first_name)} wrote · ${o}`, 'green', ['cin', `${esc(l.first_name)} · ${ch} · ${o}`, text]);
+    const what = c.kind === 'timed' ? `Timed ${ch} delivered to the simulated customer` : LIVE_CHAT_ACT[c.action] || 'Growth Agent replied';
+    return say(c.channel === 'call' ? 'call' : 'text', `${what} · ${o}`, c.action === 'book_slot' ? 'green' : 'grey', ['cout', `Growth Agent · ${ch} · ${o} · not sent to anyone real`, text]);
+  }
+  const liveChatTabs = tab => `<div class="lc-tabs" role="tablist">${[['overview', 'Overview'], ['chat', 'Chat']].map(([k, label]) => `<button class="lc-tab${tab === k ? ' on' : ''}" data-lctab="${k}" type="button" role="tab" aria-selected="${tab === k}">${label}</button>`).join('')}</div>`;
+  // The Chat tab: every message in time order, then the box. Real history first (from the snapshot), then the conversation log.
+  function liveChatHtml(p) {
+    const l = p.live, tk = l.talk, ui = LIVE.chat, busy = ui.busy && ui.busy.who === l.id ? ui.busy : null;
+    const bubble = (side, head, text, more) => `<div class="sms-bubble ${side}${more || ''}"><span class="sms-ts">${head}</span><span>${text}</span></div>`;
+    const real = l.events.filter(e => e.kind !== 'created' && e.text).map(e => (e.kind === 'inbound'
+      ? bubble('client', `${p.first} · ${esc(e.channel)} · ${liveDay(e.at_local)} · real`, esc(e.text))
+      : bubble('ai', `${(LIVE_SAY[e.kind] || ['', 'Message'])[1]} · ${liveDay(e.at_local)} · real`, esc(e.text))));
+    // (l.chat || []): a server started before piece 7b sends no chat until it is restarted.
+    const log = (l.chat || []).map(c => (c.sender === 'system' ? `<span class="lc-sys">${esc(c.text)} · ${liveDay(c.at_local)} · ${esc(c.origin)}</span>`
+      : c.sender === 'customer' ? bubble('client', `${p.first} · ${esc(c.channel)} · ${liveDay(c.at_local)} · ${esc(c.origin)}`, esc(c.text))
+      : bubble('ai', `Growth Agent · ${esc(c.channel)}${c.kind === 'timed' ? ' · timed message' : ''} · ${liveDay(c.at_local)} · ${esc(c.origin)}`, esc(c.text))));
+    // The timed message that is not delivered yet: a draft (or an approved one) shown as such.
+    const m = l.plan && l.plan.status === 'queued' && l.plan.message, word = m && { draft: 'Draft', rewrite: 'Draft · rewrite requested', approved: 'Approved · not delivered' }[m.state];
+    const wait = word && !(tk && tk.status === 'ended') ? [bubble('ai', `Growth Agent · ${esc(m.channel)} · ${word} · ${esc(m.origin)}`, esc(m.text), ' draft')] : [];
+    const mine = busy && busy.what === 'say' ? [bubble('client', `${p.first} · text · typed · sending…`, esc(busy.text), ' draft')] : [];
+    const all = [...real, ...log, ...wait, ...mine];
+    const ended = tk && tk.status === 'ended';
+    const sim = tk && tk.simulated, none = LIVE.state.simulated.simulated_customers === 0;
+    const off = ui.busy ? ' disabled' : '';
+    const status = busy ? (busy.what === 'say' ? 'The agent is answering…' : 'The simulated customer and the agent are talking. This can take a minute…')
+      : ended ? `This conversation has ended: ${esc(tk.outcome_label)}.`
+      : sim && tk.paused ? `The simulator is paused for this lead while you type as ${p.first}.`
+      : sim ? `A simulated customer plays ${p.first} (${esc(tk.attitude)}). Typing here pauses it for this lead.`
+      : none ? `No simulated customers are picked yet. “Continue with the simulated customer” picks them (about 20 leads); or type as ${p.first} yourself.`
+      : `No simulated customer plays ${p.first}. You can type as ${p.first}.`;
+    const note = ui.note && ui.note.who === l.id ? `<span class="${ui.note.ok ? 'la-hint' : 'la-err'}" role="status">${esc(ui.note.text)}</span>` : '';
+    const key = LIVE.key.set ? '' : '<span class="la-hint">No API key yet, so the agent cannot answer. Add one on the Memory page, under Settings.</span>';
+    return `
+      <div class="td-body lc-body" data-lccount="${l.id}:${all.length}">
+        ${all.length ? all.join('') : '<span class="lc-sys">No messages yet</span>'}
+      </div>
+      <div class="lc-foot">
+        <span class="la-hint">${status}</span>${note}${key}
+        ${ended ? '' : `<textarea class="la-box" data-lcfield="${l.id}" rows="2" maxlength="500" placeholder="Type as ${p.first}…" aria-label="Type as this customer"${off}></textarea>
+        <span class="la-btns">
+          <button class="btn btn-primary btn-sm" data-lcsend="${l.id}" type="button"${off}>${busy && busy.what === 'say' ? 'Sending…' : `Send as ${p.first}`}</button>
+          ${sim && tk.paused ? `<button class="btn btn-secondary btn-sm" data-lcdo="hand-back:${l.id}" type="button"${off}>Hand back to the simulator</button>`
+            : sim || none ? `<button class="btn btn-secondary btn-sm" data-lcdo="advance:${l.id}" type="button"${off}>Continue with the simulated customer</button>` : ''}
+          <span class="la-hint">Typed messages are marked “typed”. Nobody is contacted.</span>
+        </span>`}
+      </div>`;
+  }
+  async function liveChatPost(who, what, text) {
+    const ui = LIVE.chat;
+    if (ui.busy) return;
+    if (what === 'say' && !text) { ui.note = { who, text: 'The message is empty.' }; render(); liveActSync(true); return; }
+    ui.busy = { who, what, text: text || '' }; ui.note = null;
+    if (what === 'say') ui.value = '';
+    render(); liveActSync();
+    let a = null, failed = null;
+    try {
+      const r = await fetch(`/api/leads/${encodeURIComponent(who)}/${what}`, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(what === 'say' ? { text } : {}) });
+      a = await r.json();
+    } catch (err) { failed = 'The server did not answer.'; }
+    ui.busy = null;
+    if (a && a.ok) { if (LIVE_CHAT_RESULT[a.result]) ui.note = { who, text: LIVE_CHAT_RESULT[a.result], ok: true }; }
+    else {
+      ui.note = { who, text: failed || [a && a.error, ...((a && a.detail) || [])].filter(Boolean).join(' · ') || 'Not done.' };
+      if (what === 'say' && !ui.value) ui.value = text;      // the message was not taken: it goes back into the box
+    }
+    await liveFetch();
+    render(); liveActSync(what === 'say');
+  }
   function livePeople(st) {
-    const day = s => { const d = new Date(s.replace(' ', 'T')); return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`; };
+    const day = liveDay;
     return st.leads.map(l => {
       const first = esc(l.first_name);
       const pets = l.pets.map(x => esc(x.name));
@@ -3006,7 +3098,8 @@
         : pl.status === 'scheduled' ? nx(pl.send.at_min, esc(pl.step_label)) : null;
       return { id: l.id, first, owner: first, pet: pets.length ? pets.join(', ') : 'no pet on file', live: l, info,
         tags: l.can_text ? [] : ['Cannot be texted'], pref: 'Text', step: done ? null : 1, done, next, talk: l.shown_state === 'replied_not_booked',
-        hist: l.events.map(e => ({ t: e.at_min, e: liveEntry(l, e) })) };
+        // piece 7b: the conversation log follows the real history, one line per row.
+        hist: [...l.events.map(e => ({ t: e.at_min, e: liveEntry(l, e) })), ...(l.chat || []).map(c => ({ t: c.at_min, e: liveChatEntry(l, c) }))] };
     });
   }
   // 03-live-agent (piece 6): the lead's tags in the drawer (state.json: lead.tags; null = not tagged yet). Each tag shows its
@@ -3082,7 +3175,11 @@
     const writeBtn = label => (LIVE.key.set ? `<button class="btn btn-secondary btn-sm" data-lawrite="${m.id}" type="button"${LIVE.write.id ? ' disabled' : ''}>${LIVE.write.id === m.id ? 'Writing…' : label}</button>`
       : '<span class="la-hint">No API key yet, so the agent cannot write. Add one on the Memory page, under Settings.</span>');
     if (m.state !== 'draft') {
-      return `<div class="la la-done ${esc(m.state)}"><b>${esc(m.state_label)}</b>${m.note ? `<q>${esc(m.note)}</q>` : ''}${m.state === 'rewrite' && !(m.blocked || []).length ? writeBtn('Write the rewrite now') : ''}${agentNote}</div>`;
+      // piece 7b: an approved message can be handed to the lead's simulated customer from here (POST /api/leads/<id>/advance).
+      const hit = m.state === 'approved' && !(m.blocked || []).length ? liveMsg(m.id) : null, cb = LIVE.chat.busy;
+      const deliver = !hit ? '' : !LIVE.key.set ? '<span class="la-hint">No API key yet, so the simulated customer cannot answer.</span>'
+        : `<button class="btn btn-secondary btn-sm" data-lcdo="advance:${hit.lead.id}" type="button"${cb ? ' disabled' : ''}>${cb && cb.who === hit.lead.id ? 'Delivering… the conversation is running' : 'Deliver to the simulated customer'}</button>${LIVE.chat.note && LIVE.chat.note.who === hit.lead.id ? `<span>${esc(LIVE.chat.note.text)}</span>` : ''}`;
+      return `<div class="la la-done ${esc(m.state)}"><b>${esc(m.state_label)}</b>${m.note ? `<q>${esc(m.note)}</q>` : ''}${m.state === 'rewrite' && !(m.blocked || []).length ? writeBtn('Write the rewrite now') : ''}${deliver}${agentNote}</div>`;
     }
     // A guardrail blocks this draft now (say the lead opted out since it was queued): nothing to approve.
     if ((m.blocked || []).length) return `<div class="la la-done withdrawn"><b>A guardrail blocks this draft now, so it cannot be approved</b><span>${m.blocked.map(b => esc(b.label)).join(' · ')}</span></div>`;
@@ -3105,7 +3202,7 @@
         ${m.can_write === 'first' ? writeBtn('Write with the agent') : ''}
       </span>
       ${agentNote}
-      <span class="la-hint">Approving sends nothing: there is no customer simulator yet, so the message stays here as approved.</span>
+      <span class="la-hint">Approving contacts nobody. An approved message is delivered to this lead’s simulated customer: “Deliver to the simulated customer” appears here once it is approved, or run <code>python -m runtime simulate</code>.</span>
     </div>`;
   }
   const liveMsg = id => { const l = LIVE.state && LIVE.state.leads.find(x => x.plan && x.plan.message && x.plan.message.id === id); return l ? { lead: l, m: l.plan.message } : null; };
@@ -3113,6 +3210,7 @@
   function liveActSync(focus) {
     const a = LIVE.act;
     document.querySelectorAll('[data-lkfield]').forEach(el => { if (el.value !== LIVE.key.value) el.value = LIVE.key.value; });      // piece 5: the key being typed
+    document.querySelectorAll('[data-lcfield]').forEach(el => { if (el.value !== LIVE.chat.value) el.value = LIVE.chat.value; if (focus && !a && !el.disabled) el.focus(); });      // piece 7b: what is being typed as the customer
     if (!a) return;
     document.querySelectorAll(`[data-lafield="${a.id}"]`).forEach(el => { if (el.value !== a.value) el.value = a.value; if (focus && el.offsetParent) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
   }
@@ -5913,6 +6011,8 @@
     // 03-live-agent (piece 2b): a real message from the snapshot. a = who sent it, b = text (already escaped). Not written by the Growth Agent.
     if (kind === 'rout') return `<div class="sms-bubble ai"><span class="sms-ts">${a} · real</span><span>${b}</span></div>`;
     if (kind === 'rin') return `<div class="sms-bubble client"><span class="sms-ts">${p.first} · text · real</span><span>${b}</span></div>`;
+    // 03-live-agent (piece 7b): a row of the conversation log. a = who, channel and origin (already escaped), b = text (already escaped).
+    if (kind === 'cout' || kind === 'cin') return `<div class="sms-bubble ${kind === 'cin' ? 'client' : 'ai'}"><span class="sms-ts">${a}</span><span>${b}</span></div>`;
     if (kind === 'out') return `<div class="sms-bubble ai"><span class="sms-ts">Growth Agent · text</span><span>${a}</span></div>`;
     if (kind === 'in') return `<div class="sms-bubble client"><span class="sms-ts">${p.first}</span><span>${a}</span></div>`;
     if (kind === 'vm') return `<div class="tl-quote"><span class="sms-ts">Voicemail left</span><span>“${a}”</span></div>`;
@@ -5963,6 +6063,8 @@
         </div>
         <button class="x-btn" data-closedrawer="1" type="button" aria-label="Close">✕</button>
       </div>
+      ${p.live ? liveChatTabs(state.drawer.tab === 'chat' ? 'chat' : 'overview') : ''}
+      ${p.live && state.drawer.tab === 'chat' ? liveChatHtml(p) : `
       <div class="td-body">
         ${todo || ps.done === OUTCOME.team || (ps.step === null && !ps.done) ? '' : `<div class="td-now">${stepPill(view, ps, p)}${next ? `<span class="tnum">Next: ${next}</span>` : ''}</div>`}
         ${isTalking(ps) && ps.said ? `<div class="td-talk">${p.quote ? `<q>${p.quote}</q>` : ''}${ps.said(quiet)}</div>` : ''}
@@ -5992,7 +6094,7 @@
           ${items.join('')}
           ${ps.hist.length === 0 ? `<li class="tl-item"><span class="tl-ico"></span><div class="tl-main"><div class="tl-top"><span class="tl-text"><span class="tl-what">${p.idle || view.data.idle}</span></span></div></div></li>` : ''}
         </ol>
-      </div>
+      </div>`}
     `;
   }
 
@@ -6202,8 +6304,15 @@
         const id = `${state.drawer.key}/${state.drawer.who}`;
         const body = drawer.querySelector('.td-body');
         const y = body && drawer.dataset.who === id ? body.scrollTop : 0;
+        const typing = document.activeElement && (document.activeElement.dataset || {}).lcfield;      // 03-live-agent (piece 7b): the Chat tab's box keeps the focus
         drawer.innerHTML = html; drawer.partHtml = html; drawer.dataset.who = id;
         drawer.querySelector('.td-body').scrollTop = y;
+        // piece 7b: the Chat tab shows its newest message when it opens and when one arrives; otherwise it stays where it was.
+        const chat = drawer.querySelector('.lc-body');
+        if (chat && LIVE.chat.seen !== chat.dataset.lccount) chat.scrollTop = chat.scrollHeight;
+        LIVE.chat.seen = chat ? chat.dataset.lccount : '';
+        const box = drawer.querySelector('[data-lcfield]');
+        if (box) { box.value = LIVE.chat.value; if (typing && !box.disabled) box.focus(); }
       }
     }
 
@@ -7354,6 +7463,7 @@
   document.addEventListener('input', e => {
     if ((e.target.dataset || {}).lafield && LIVE.act) { LIVE.act.value = e.target.value; return; }      // 03-live-agent (piece 3b): kept without a redraw
     if ((e.target.dataset || {}).lkfield) { LIVE.key.value = e.target.value; return; }      // 03-live-agent (piece 5): the API key being typed; cleared on save
+    if ((e.target.dataset || {}).lcfield) { LIVE.chat.value = e.target.value; return; }      // 03-live-agent (piece 7b): what is typed as the customer; kept without a redraw
     const f = flowById(state.panel);
     if (!f || !f.scratch || !(e.target.dataset || {}).bkname) return;
     if (f.draft || e.target.value.trim()) { f.name = e.target.value.trimStart(); render(); }
@@ -9313,6 +9423,8 @@
   }
 
   document.addEventListener('change', e => { if (e.target.matches && e.target.matches('[data-lslead]')) LIVE.sched.lead = e.target.value; });      // piece 4: who the test booking is for
+  // 03-live-agent (piece 7b): Enter sends what is typed as the customer; Shift+Enter is a new line.
+  document.addEventListener('keydown', e => { const d = e.target.dataset || {}; if (d.lcfield && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); liveChatPost(d.lcfield, 'say', LIVE.chat.value.trim()); } });
   document.addEventListener('click', e => {
     const hit = sel => e.target.closest(sel);
     let t;
@@ -9332,6 +9444,10 @@
     if (hit('[data-lsunpick]')) { LIVE.sched.pick = null; render(); return; }
     if (hit('[data-lsbook]')) { liveBookSend(); return; }
     if ((t = hit('[data-lscancel]'))) { liveBookPost(`/api/bookings/${Number(t.dataset.lscancel)}/cancel`, {}); return; }
+    // 03-live-agent (piece 7b): the drawer's tabs, the message typed as the customer, hand-back and advance.
+    if ((t = hit('[data-lctab]'))) { if (state.drawer) { state.drawer.tab = t.dataset.lctab; LIVE.chat.seen = ''; render(); liveActSync(t.dataset.lctab === 'chat'); } return; }
+    if ((t = hit('[data-lcsend]'))) { liveChatPost(t.dataset.lcsend, 'say', LIVE.chat.value.trim()); return; }
+    if ((t = hit('[data-lcdo]'))) { const [what, who] = t.dataset.lcdo.split(':'); liveChatPost(who, what); return; }
     if ((t = hit('[data-lawho]'))) {
       goTo('autopilot'); state.apFlow = 'lead';
       state.drawer = { key: LIVE_KEY, who: t.dataset.lawho, toggled: {} };

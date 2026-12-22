@@ -55,6 +55,10 @@ PLAN_LABELS = {
     "ended": "Follow-up ended",
     "finished": "No step left in the playbook",
 }
+TALK_LABELS = {          # how a conversation ended (core/conversation.py, core/simulator.py)
+    "booked": "Booked", "handed_off": "Handed off to a person", "opted_out": "Opted out", "declined": "Not interested",
+    "link_sent": "Booking link sent", "went_quiet": "The customer went quiet", "no_reply": "No reply",
+}
 CHANNEL_LABELS = {"call": "call", "text": "text", "email": "email"}
 CONSENT_LABELS = {
     "explicit": "Can be texted (consent recorded)",
@@ -156,14 +160,18 @@ def schedule_state(schedule, bookings, briefs, clock_time) -> dict:
 
 
 def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, content=None, actions=None, memory=None,
-                schedule=None, bookings=None, tags=None, tag_labels=None, tag_summary=None) -> dict:
+                schedule=None, bookings=None, tags=None, tag_labels=None, tag_summary=None, talks=None, chats=None,
+                groomers=None) -> dict:
     """monitor = the dict in leads.json; con = the snapshot (read-only).
 
     plan = core.planner.evaluate(...) and content = the shop content it used; without them the
     state has no planned steps and an empty queue.
     actions = Ledger.actions(): what the user did with each message. memory = core.memory.load(shop).
     schedule = core.slots.page_view(...) and bookings = Ledger.bookings(): the Schedule page (piece 4).
+    talks = {customer_id: Ledger.talk row}, chats = Ledger.conversation_log(), groomers = {"groomer_1":
+    first name}: the conversations (piece 7b). Their rows are simulated or typed, never real.
     """
+    talks, chats, groomers = talks or {}, chats or {}, groomers or {}
     from core import tags as shop_tags
     by_message = {}
     for a in actions or ():
@@ -259,6 +267,25 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
                     queue.append({**lead_plan["message"], "lead_id": f"c{cid}", "first_name": first_name,
                                   "pet": my_pets[0]["name"] if my_pets else ""})
         shown = d["state"] if d else x["state"]
+        # Piece 7b: the conversation log of this lead, names filled in locally and masked. Each row keeps its
+        # origin (simulated or typed); the real history stays in `events`.
+        said = []
+        for r in chats.get(cid, ()):
+            text = r["text"]
+            for placeholder, name in groomers.items():
+                text = text.replace("{" + placeholder + "}", name)
+            said.append({"id": r["id"], **clock_time(r["at"]), "sender": r["sender"], "kind": r["kind"], "channel": r["channel"],
+                         "text": mask(render(text, shop, first_name if names.get(cid) else "", my_pets[0]["name"] if my_pets else "")),
+                         "origin": r["origin"], "action": r["action"], "timed_message_id": r["timed_message_id"]})
+        t = talks.get(cid)
+        persona = json.loads(t["persona"]) if t and t["persona"] else None
+        talk = None if not t else {
+            "status": t["status"], "outcome": t["outcome"], "outcome_label": TALK_LABELS.get(t["outcome"], t["outcome"]),
+            "paused": bool(t.get("paused")), "simulated": persona is not None,
+            # The simulated customer's attitude, for the user only: the Growth Agent never sees the persona.
+            "attitude": mask(persona.get("label") or persona.get("attitude") or "") if persona else "",
+            "turns": sum(1 for r in said if r["sender"] == "customer"),
+        }
         leads.append({
             "id": f"c{cid}",
             "customer_id": cid,
@@ -295,6 +322,8 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             # None = this lead has not been tagged yet.
             "tags": (shop_tags.page_tags(con, tags[cid], tag_labels or {}, tz) if tags and cid in tags else None),
             "events": events,
+            "talk": talk,
+            "chat": said,
         })
 
     f, w = monitor["funnel"], monitor["open_leads"]["worked"]
@@ -380,6 +409,10 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             "approval": _count(l["plan"]["message"]["state"] for l in leads if l["plan"] and l["plan"]["message"]),
             "state_changes": _count(l["shown_state"] for l in sim_changed),
             "bookings": _count(b["origin"] for b in bookings or () if b["status"] == "booked"),
+            # Piece 7b: conversations by how they stand, and their messages by origin. Never part of a real count.
+            "conversations": _count((l["talk"]["outcome"] or "open") for l in leads if l["talk"] and l["chat"]),
+            "simulated_customers": sum(1 for l in leads if l["talk"] and l["talk"]["simulated"]),
+            "chat_messages": _count(r["origin"] for l in leads for r in l["chat"]),
         },
     }
     body = json.dumps(state, sort_keys=True)
@@ -412,9 +445,16 @@ def write_state(shop: Shop, rebuild_leads=True) -> dict:
         tag_list = shop_tags.load_list(shop)
         tag_summary = shop_tags.summary(led, tag_list["tags"] if tag_list else [])
         tag_summary["list_approved"] = bool(tag_list and tag_list["approved"])
+        chats = led.conversation_log()
+        groomers = {}
+        if chats:                                # the staff placeholders of core/conversation.py, as first names
+            from core import conversation
+            inp = slots.load_inputs(con)
+            groomers = {key: inp.staff[sid]["first_name"] for sid, key in conversation.groomer_names(inp).items()}
         state = build_state(shop, monitor, con, plan=plan, content=content, actions=led.actions(), memory=memory.load(shop),
                             schedule=schedule, bookings=led.bookings(), tags=led.tags(), tag_labels=shop_tags.labels(shop),
-                            tag_summary=tag_summary)
+                            tag_summary=tag_summary, talks={t["customer_id"]: t for t in led.talks()}, chats=chats,
+                            groomers=groomers)
     finally:
         con.close()
         led.close()

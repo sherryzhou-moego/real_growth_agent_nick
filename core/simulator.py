@@ -305,6 +305,8 @@ def play(ctx, cid, auto_approve=False) -> str:
         talk = ctx.led.talk(cid)
         if talk["status"] == "ended":
             return talk["outcome"]
+        if talk.get("paused"):
+            return "paused"                                    # plan 1.8: the user types as this customer (piece 7b)
         d = planner.evaluate(ctx.monitor, ctx.led, ctx.content, ctx.tz)["leads"].get(cid)
         if d is None:
             break
@@ -375,6 +377,31 @@ def reset(shop: Shop) -> int:
     return 0
 
 
+def people_of(ctx, count=LEADS) -> tuple:
+    """({customer_id: persona}, new). The simulated customers a run stored; when none is stored yet they
+    are picked now (`new` is True) and the caller stores them. Typed conversations have no persona."""
+    people = {t["customer_id"]: json.loads(t["persona"]) for t in ctx.led.talks() if t["persona"]}
+    if people:
+        return people, False
+    plan = planner.evaluate(ctx.monitor, ctx.led, ctx.content, ctx.tz)
+    staff = conversation.groomer_names(ctx.inp)
+    groomers = [staff[sid] for sid in sorted(ctx.inp.staff) if ctx.inp.staff[sid]["active"]
+                and ctx.inp.staff[sid]["role"] in ctx.catalog.roles_for("groom")]
+    return assign(ctx.shop, ctx.con, ctx.catalog, pick(ctx.monitor, plan, count), groomers), True
+
+
+def answer(ctx, cid) -> str:
+    """Piece 7b, after the user hands a lead back: when the agent's reply is the last message, the
+    simulated customer answers it first. Then `play` carries on as usual."""
+    talk = ctx.led.talk(cid)
+    rows = [r for r in ctx.led.conversation(cid) if r["sender"] != "system"]
+    if talk["status"] == "open" and rows and rows[-1]["sender"] == "agent" and rows[-1]["kind"] == "reply":
+        p = json.loads(talk["persona"])
+        if _talk(ctx, cid, p, rows[-1]["channel"]) == "ended":
+            return ctx.led.talk(cid)["outcome"]
+    return play(ctx, cid)
+
+
 def run(shop: Shop, auto_approve=False, limit=None, attitude=None, dry_run=False, client=None, count=LEADS, follow=True) -> int:
     """`simulate`. Counts only: no name and no message text is printed."""
     from core import state
@@ -382,14 +409,7 @@ def run(shop: Shop, auto_approve=False, limit=None, attitude=None, dry_run=False
     with ledger.session(shop) as led:
         ctx = conversation.open_ctx(shop, led, client=client, after_message=after)
         try:
-            people = {t["customer_id"]: json.loads(t["persona"]) for t in led.talks() if t["persona"]}
-            new = not people
-            if new:
-                plan = planner.evaluate(ctx.monitor, led, ctx.content, ctx.tz)
-                staff = conversation.groomer_names(ctx.inp)
-                groomers = [staff[sid] for sid in sorted(ctx.inp.staff) if ctx.inp.staff[sid]["active"]
-                            and ctx.inp.staff[sid]["role"] in ctx.catalog.roles_for("groom")]
-                people = assign(shop, ctx.con, ctx.catalog, pick(ctx.monitor, plan, count), groomers)
+            people, new = people_of(ctx, count)
             ids = sorted(people)
             print(f"Simulate, {shop.slug}, data as of {ctx.monitor['as_of_utc']} UTC. Nobody is contacted: every message is a local row.")
             in_task = sum(1 for x in ctx.monitor["leads"] if x.get("in_task", x.get("worked")))
@@ -420,7 +440,7 @@ def run(shop: Shop, auto_approve=False, limit=None, attitude=None, dry_run=False
                 except conversation.Stop as err:
                     stopped = str(err)
                     break
-                print(f"  lead {n} of {len(todo)}: {led.talk(cid)['outcome'] or 'waiting for your approval'}", flush=True)
+                print(f"  lead {n} of {len(todo)}: {led.talk(cid)['outcome'] or ('paused, you type as this customer' if led.talk(cid)['paused'] else 'waiting for your approval')}", flush=True)
             if stopped:
                 print(f"Stopped: {stopped}")
             print(f"\nThis run: {sum(results.values())} leads played. {_line(results)}")

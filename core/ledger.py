@@ -60,7 +60,7 @@ USER_REJECT = "user: "                 # prefix of timed_messages.reason when th
 REWRITTEN = "rewritten: "              # prefix when a rewrite replaced it (piece 5 writes the new draft)
 BOOKING_ORIGINS = ("simulated", "typed")  # a local booking is never real
 BOOKING_STATUSES = ("booked", "cancelled")
-SCHEMA_VERSION = "7"
+SCHEMA_VERSION = "8"
 # Columns added to timed_messages after version 1; added to an older file on open (`_migrate`).
 # sim = 1: queued by a simulation run on a lead's own clock (piece 7a), so `reset_simulated` may remove it.
 _ADDED_COLUMNS = {"original_text": "TEXT", "rewrite_requested": "INTEGER NOT NULL DEFAULT 0", "rewrite_of": "INTEGER",
@@ -234,6 +234,7 @@ CREATE TABLE IF NOT EXISTS conversations (          -- piece 7a: one row per lea
     family TEXT NOT NULL DEFAULT '',
     service_key TEXT NOT NULL DEFAULT '',
     silences INTEGER NOT NULL DEFAULT 0,            -- contacts the simulated customer left unanswered
+    paused INTEGER NOT NULL DEFAULT 0,              -- piece 7b: 1 while the user types as this customer; the simulator waits
     updated_at INTEGER NOT NULL
 );
 """
@@ -265,6 +266,8 @@ class Ledger:
         for name, kind in _ADDED_COLUMNS.items():
             if name not in have:
                 self.con.execute(f"ALTER TABLE timed_messages ADD COLUMN {name} {kind}")
+        if "paused" not in {r[1] for r in self.con.execute("PRAGMA table_info(conversations)")}:      # piece 7b
+            self.con.execute("ALTER TABLE conversations ADD COLUMN paused INTEGER NOT NULL DEFAULT 0")
         if "cache_write_tokens" not in {r[1] for r in self.con.execute("PRAGMA table_info(model_calls)")}:
             self.con.execute("ALTER TABLE model_calls ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0")
         self.con.execute("INSERT INTO meta VALUES ('schema_version', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -622,6 +625,13 @@ class Ledger:
         return [dict(r) for r in self.con.execute(
             "SELECT * FROM conversation_messages WHERE customer_id = ? ORDER BY at, id", (customer_id,))]
 
+    def conversation_log(self) -> dict:
+        """{customer_id: [row, ...]}: every conversation, for the page (piece 7b)."""
+        out = {}
+        for r in self.con.execute("SELECT * FROM conversation_messages ORDER BY at, id"):
+            out.setdefault(r["customer_id"], []).append(dict(r))
+        return out
+
     def turns(self, customer_id) -> int:
         """How many messages the customer wrote in the conversation (plan 1.7: at 8 the lead is handed off)."""
         return self.con.execute("SELECT COUNT(*) FROM conversation_messages WHERE customer_id = ? AND sender = 'customer'",
@@ -641,8 +651,8 @@ class Ledger:
 
     def set_talk(self, customer_id, origin="simulated", **fields):
         """Create or update a lead's conversation row. fields: status, outcome, persona, weight_lbs, family,
-        service_key, silences."""
-        allowed = {"status", "outcome", "persona", "weight_lbs", "family", "service_key", "silences"}
+        service_key, silences, paused (1 while the user types as this customer, piece 7b)."""
+        allowed = {"status", "outcome", "persona", "weight_lbs", "family", "service_key", "silences", "paused"}
         if set(fields) - allowed:
             raise ValueError(f"unknown conversation field {sorted(set(fields) - allowed)}")
         now = int(time.time())

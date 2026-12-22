@@ -153,6 +153,25 @@ A tag that is opened closes again when the page redraws after new data; the page
 
 Not in the page: the tag list, approving it, accepting a new tag, the review of 30. They are commands (`python -m runtime tags`).
 
+## Piece 7b (December 22, 2026): conversations in the drawer
+
+A real lead's drawer has two tabs, Overview and Chat. The data comes with `GET /api/state`: `leads[].chat` and `leads[].talk` (`core/state.py`; see `../docs/handover/piece-7b-handover.md`). Three new requests: `POST /api/leads/<id>/say`, `/hand-back`, `/advance` (`core/serve.py`, `core/chat.py`). Search `index.html` for `piece 7b` (13 marked places) and the names below. CSS classes start with `lc-`, next to `.lm-empty`.
+
+| What | How |
+|---|---|
+| The tabs | `liveChatTabs(tab)`, drawn by `renderTaskDrawer` under the head for real leads only. The open tab is `state.drawer.tab` (`'chat'`, anything else is Overview); a click on `[data-lctab]` sets it |
+| Overview's timeline | `livePeople()` adds one `hist` entry per row of `l.chat`, built by `liveChatEntry(l, c)`: "<name> wrote · typed", "Growth Agent replied · simulated", "Booked a time · typed", a system line. It opens to the message through two bubble kinds in `renderEntryBody`, `cout` and `cin` |
+| The Chat tab | `liveChatHtml(p)`: real messages from `l.events`, then `l.chat`, then the timed message that is not delivered yet as a dashed bubble ("Draft", "Approved · not delivered"; hidden once the conversation ended), then the message being sent ("sending…"). Each bubble's head has who, channel, time (`liveDay`) and origin. The body is `.td-body.lc-body`, so the drawer's own scroll code works |
+| The box | `textarea[data-lcfield]`. What is typed is kept in `LIVE.chat.value` by the `input` listener and put back after a redraw (in `render`'s drawer block and in `liveActSync`); the focus is kept. Enter sends, Shift+Enter is a new line (a `keydown` listener) |
+| Sending | `liveChatPost(who, what, text)` posts to `/api/leads/<who>/<what>` (`say`, `hand-back`, `advance`), then calls `liveFetch()`. `LIVE.chat.busy = { who, what, text }` while the request runs: every chat control is off, and the poll shows new messages as the server writes them. A refusal goes to `LIVE.chat.note` and a message that was not taken goes back into the box |
+| The buttons | "Send as <name>" (`data-lcsend`); "Hand back to the simulator" while `talk.paused` (`data-lcdo="hand-back:<id>"`); "Continue with the simulated customer" when a simulated customer plays the lead, or none is picked yet (`data-lcdo="advance:<id>"`). An ended conversation has no box |
+| Under an approved message | `liveActHtml(m)` adds "Deliver to the simulated customer" (the same `advance` request). The hint under the Approve button no longer says there is no simulator |
+| Scroll | The Chat tab jumps to its newest message when it opens and when a message arrives (`LIVE.chat.seen` against `data-lccount`); otherwise it stays where it was |
+
+`LIVE` is not a global: from the browser console read `/api/state` instead. A `serve` started before this piece sends no `chat`; the page then shows an empty conversation until the server is restarted.
+
+Not in the page: resetting the simulation (`python -m runtime simulate --reset`), choosing which leads are simulated, and the simulated customer's persona beyond its attitude.
+
 ## Preview
 
 `python -m runtime serve` from `growth-agent-runtime/`, then `http://127.0.0.1:8775/`. A `serve` started before a code change still runs the old code (the page is read from disk, the server is not): restart it. From Claude Code: the `growth-agent-web` entry in `../../.claude/launch.json` runs the same command.

@@ -153,6 +153,25 @@ Schedule 标签现在是预约状态页。它的数据是 `state.json` → `sche
 
 不在页面里的：标签清单、批准清单、接受新标签、30 条抽查。这些都是命令（`python -m runtime tags`）。
 
+## 第 7b 块（2026 年 12 月 22 日）：抽屉里的对话
+
+真实线索的抽屉有两个标签页：Overview 和 Chat。数据随 `GET /api/state` 一起来：`leads[].chat` 和 `leads[].talk`（`core/state.py`；见 `../docs/handover/piece-7b-handover.md`）。三个新请求：`POST /api/leads/<id>/say`、`/hand-back`、`/advance`（`core/serve.py`、`core/chat.py`）。在 `index.html` 里搜索 `piece 7b`（13 处标记）和下面的名字。CSS 类以 `lc-` 开头，在 `.lm-empty` 旁边。
+
+| 什么 | 怎么做的 |
+|---|---|
+| 标签页 | `liveChatTabs(tab)`，由 `renderTaskDrawer` 画在抬头下面，只用于真实线索。当前标签页是 `state.drawer.tab`（`'chat'`，其他值都是 Overview）；点 `[data-lctab]` 会设置它 |
+| Overview 的时间线 | `livePeople()` 为 `l.chat` 的每一行加一条 `hist`，由 `liveChatEntry(l, c)` 生成："<名字> wrote · typed"、"Growth Agent replied · simulated"、"Booked a time · typed"、系统行。点开后通过 `renderEntryBody` 里的两种气泡 `cout` 和 `cin` 显示消息 |
+| Chat 标签页 | `liveChatHtml(p)`：先是 `l.events` 里的真实消息，然后是 `l.chat`，然后是还没送达的定时消息，画成虚线气泡（"Draft"、"Approved · not delivered"；对话结束后隐藏），最后是正在发送的消息（"sending…"）。每个气泡的抬头有谁、渠道、时间（`liveDay`）和来源。正文是 `.td-body.lc-body`，所以抽屉自己的滚动代码照常工作 |
+| 输入框 | `textarea[data-lcfield]`。打的字由 `input` 监听器存在 `LIVE.chat.value` 里，重画后放回去（在 `render` 的抽屉部分和 `liveActSync` 里）；焦点保留。回车发送，Shift+回车换行（一个 `keydown` 监听器） |
+| 发送 | `liveChatPost(who, what, text)` 向 `/api/leads/<who>/<what>`（`say`、`hand-back`、`advance`）发请求，然后调用 `liveFetch()`。请求运行期间 `LIVE.chat.busy = { who, what, text }`：所有对话控件都禁用，轮询会随着服务器写入显示新消息。被拒绝时原因放进 `LIVE.chat.note`，没被接受的消息放回输入框 |
+| 按钮 | "Send as <名字>"（`data-lcsend`）；`talk.paused` 时显示 "Hand back to the simulator"（`data-lcdo="hand-back:<id>"`）；线索有模拟客户或还没选出任何模拟客户时显示 "Continue with the simulated customer"（`data-lcdo="advance:<id>"`）。已结束的对话没有输入框 |
+| 已批准的消息下方 | `liveActHtml(m)` 加了 "Deliver to the simulated customer"（同一个 `advance` 请求）。Approve 按钮下面的提示不再说没有模拟器 |
+| 滚动 | Chat 标签页在打开时和有新消息时跳到最新一条（`LIVE.chat.seen` 对比 `data-lccount`）；其他时候保持原位 |
+
+`LIVE` 不是全局变量：在浏览器控制台里请改读 `/api/state`。在这一块之前启动的 `serve` 不发送 `chat`；这时页面显示空对话，重启服务器后恢复。
+
+不在页面里的：重置模拟（`python -m runtime simulate --reset`）、选择哪些线索被模拟，以及模拟客户除态度之外的人设。
+
 ## 预览
 
 在 `growth-agent-runtime/` 下运行 `python -m runtime serve`，然后打开 `http://127.0.0.1:8775/`。改代码之前启动的 `serve` 仍在跑旧代码（页面是从磁盘读的，服务器不是）：要重启它。在 Claude Code 里：`../../.claude/launch.json` 的 `growth-agent-web` 运行的是同一条命令。

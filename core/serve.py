@@ -20,6 +20,12 @@ Bound to 127.0.0.1 and nothing else. It serves the files in web/ and these endpo
     POST /api/messages/<id>/write       the model writes (or rewrites) that waiting draft. Body: {}.
                                         The only endpoint that reaches a model; the outgoing check runs first
     GET  /api/model-log                 the newest model calls: what went out (tokens, no names) and what came back
+    POST /api/leads/<id>/say            piece 7b (core/chat.py): the user types as this customer. Body: {"text": ...}.
+                                        Origin `typed`; the simulator pauses for the lead; the agent answers
+    POST /api/leads/<id>/hand-back      the lead goes back to its simulated customer, who answers. Body: {}
+    POST /api/leads/<id>/advance        the lead moves on its own clock: an approved message reaches the simulated
+                                        customer and the conversation runs. Body: {}. These three reach a model
+                                        and answer when the turn is over; the page follows through /api/state
 
 A write is answered only when all of these hold (`_write_ok`):
   - the Host header is this server's own address (the same check as every GET);
@@ -38,7 +44,7 @@ import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from core import apikey, approval, bookings, model, writer
+from core import apikey, approval, bookings, chat, model, writer
 from core.shop import ROOT, Shop
 from core.state import state_path, write_state
 
@@ -52,6 +58,7 @@ _MESSAGE_WRITE = re.compile(r"^/api/messages/([1-9]\d{0,11})/write$")
 _KEY = "/api/key"
 _BOOKINGS = "/api/bookings"
 _BOOKING_CANCEL = re.compile(r"^/api/bookings/([1-9]\d{0,11})/cancel$")
+_LEAD_CHAT = re.compile(r"^/api/leads/c([1-9]\d{0,15})/(say|hand-back|advance)$")      # piece 7b; the id is a lead's id from the page
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -121,7 +128,8 @@ class Handler(SimpleHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         found, cancel, write = _MESSAGE_ACTION.match(path), _BOOKING_CANCEL.match(path), _MESSAGE_WRITE.match(path)
         key = path in (_KEY, _KEY + "/test", _KEY + "/remove")
-        if not found and not cancel and not write and not key and path != _BOOKINGS:
+        talk = _LEAD_CHAT.match(path)
+        if not found and not cancel and not write and not key and not talk and path != _BOOKINGS:
             return self._refuse(404, "not_found", "No such endpoint")
         try:
             length = int(self.headers.get("Content-Length") or "")
@@ -137,6 +145,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._key(path, body)
         if write:
             return self._write(int(write.group(1)), body)
+        if talk:
+            return self._chat(int(talk.group(1)), talk.group(2), body)
         if not found:
             return self._booking(body, int(cancel.group(1)) if cancel else None)
         if not isinstance(body, dict) or set(body) - {"text", "note"} or any(not isinstance(v, str) for v in body.values()):
@@ -180,6 +190,21 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             return self._json(200, writer.write_one(self.shop, message_id))
         except writer.Refused as err:
+            return self._refuse(err.status, err.why, err.message, err.detail)
+
+    # ── conversations (piece 7b): the user as a customer, and the simulator for one lead. Local rows only ──
+    def _chat(self, customer_id, action, body):
+        """Nobody is contacted. A typed message is origin `typed`; every reply goes through
+        conversation.customer_says and is stored only after the guardrails pass (core/chat.py)."""
+        try:
+            if action == "say":
+                if not isinstance(body, dict) or set(body) != {"text"} or not isinstance(body["text"], str):
+                    return self._refuse(400, "bad_fields", "Send the message as the one text field `text`")
+                return self._json(200, chat.say(self.shop, customer_id, body["text"]))
+            if body != {}:
+                return self._refuse(400, "bad_fields", "This takes no fields")
+            return self._json(200, (chat.hand_back if action == "hand-back" else chat.advance)(self.shop, customer_id))
+        except chat.Refused as err:
             return self._refuse(err.status, err.why, err.message, err.detail)
 
     # ── bookings (piece 4): local rows only, origin typed; nothing is written to MoeGo ──
