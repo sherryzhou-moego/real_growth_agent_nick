@@ -92,6 +92,7 @@ data/<shop>/  real data, local only: snapshot.sqlite, state.sqlite, leads.json, 
 - **Server**: `serve` binds to 127.0.0.1 only; do not make it configurable. Every endpoint, write endpoints included, keeps the host check.
 - **Page**: read `web/live-agent-notes.md` before touching `web/index.html`; search it by name and read by line range, never whole. The page may show the owner's first name, pet name, breed and message text; never a last name, phone or email. Keep `mask()` on every text that goes to the page.
 - **Model calls**: only `core/model.py` calls the API, and only through `send`, which runs the outgoing check. A new model call builds its request from `core/tools.py` (tokens and placeholders), loads its entries through `core/knowledge.py`, and logs with `Ledger.log_call`. Never read, print or log the API key; never make a live call in a test. Before a request carries real message text, ask `outgoing.real_messages_allowed(shop, call)` and scrub the text first; `use_message_text` in `shop.yaml` is the user's switch, do not change it.
+- **Conversations**: every incoming message, simulated or typed, goes through `conversation.customer_says`; nothing else writes a reply. A reply is stored only after `guardrails.check_quote` and the placeholder checks pass. `Ledger.reset_simulated` (`simulate --reset`) must never remove what the user did: their actions on drafts, real tags, the tag list, the feedback file, the model log.
 - **Message codes** in the snapshot are inferred, not confirmed by engineering (`MESSAGE_CODES` in `core/leads.py`).
 
 ## Docs

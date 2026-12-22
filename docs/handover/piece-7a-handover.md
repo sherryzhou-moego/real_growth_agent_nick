@@ -137,7 +137,7 @@ The real ledger holds the same 16 drafts with the same text, no actions, no conv
 ## Against the brief
 
 - Two early edits were not ordinary file edits: `core/catalog.py` was rewritten whole from the shell, and three insertions into `core/guardrails.py` were made by a script of exact, asserted replacements. Both were checked with `git diff`. Everything after was an ordinary edit.
-- One edit was blocked by the permission system and not made: a new line under "Working rules" in `CLAUDE.md` (every incoming message goes through `conversation.customer_says`; `reset_simulated` must never remove what the user did). It waits for the user's confirmation. The other `CLAUDE.md` edits (the command, four layout lines) were made.
+- `CLAUDE.md` has one new line under "Working rules" (every incoming message goes through `conversation.customer_says`; a reply is stored only after the checks pass; `reset_simulated` must never remove what the user did). The permission system blocked it at first; it was added after the user confirmed it. The other `CLAUDE.md` edits are the command and four layout lines.
 
 ## For piece 7b
 

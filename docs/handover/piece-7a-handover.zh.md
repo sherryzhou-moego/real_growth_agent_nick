@@ -137,7 +137,7 @@
 ## 与任务说明不一致的地方
 
 - 早期有两处修改不是普通的文件编辑：`core/catalog.py` 是从命令行整份重写的；往 `core/guardrails.py` 里插入的三处，是用一段“精确匹配并断言”的替换脚本做的。两处都用 `git diff` 核对过。之后全部是普通编辑。
-- 有一处修改被权限系统拦下，没有做：在 `CLAUDE.md` 的“Working rules”下加一行新规则（每条收到的消息都走 `conversation.customer_says`；`reset_simulated` 绝不能删掉用户做过的事）。它在等用户确认。`CLAUDE.md` 的其他修改（命令那一行、四行目录说明）已经做了。
+- `CLAUDE.md` 的“Working rules”下新增了一行规则（每条收到的消息都走 `conversation.customer_says`；回复通过检查后才存下；`reset_simulated` 绝不能删掉用户做过的事）。一开始被权限系统拦下，用户确认后才加上。`CLAUDE.md` 的其他修改是命令那一行和四行目录说明。
 
 ## 给第 7b 块
 
