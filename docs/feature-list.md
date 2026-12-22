@@ -1,6 +1,6 @@
 # Feature list: seven stages, each feature with its goal, reason, effect and supporting capabilities
 
-**For the user only. AI sessions must not read, search or use this file as context.** The source of truth is the code, `docs/plan.md`, `docs/tag-change-plan.md` and the hand-over notes in `docs/handover/`. This file is a dated summary for a person, updated on 2026-12-22 after pieces 4 to 7b, T1 and T2 were built, with T3 just written.
+**For the user only. AI sessions must not read, search or use this file as context.** The source of truth is the code, `docs/plan.md`, `docs/tag-change-plan.md` and the hand-over notes in `docs/handover/`. This file is a dated summary for a person, updated on 2026-12-22 after pieces 4 to 7b and T1 to T3 were built.
 
 It follows the seven stages of the agent's work. Each stage starts with the ideal. Each feature then has four parts:
 
@@ -20,21 +20,21 @@ Four things to know first:
 - **Nothing is ever sent to a real customer.** That is the design of this test version. Where a conversation "works", the customer is either a second AI that plays the customer (the simulator) or you typing as the customer.
 - **The agent writes its own messages and holds conversations.** Writing, replying and the simulated customer use Claude Opus 5.6; tagging one lead uses the cheaper Claude Haiku 5.5. Phones, emails and owner names never go to the model.
 - **Nobody has reviewed the quality yet.** The 16 messages the agent wrote, most of the 20 test conversations and the tags have been counted, not read.
-- **"Just built, not checked" means T3**: the code was written today and is still being finished and checked. Numbers marked "today" come from the shop data copied on December 22, 2026. A "lead" is a new customer record since July 17, 2026.
+- **"New in T3" means built today**: tested, and tried on a copy of the data, but you have not used it on the real data yet. Numbers marked "today" come from the shop data copied on December 22, 2026. A "lead" is a new customer record since July 17, 2026.
 
 ## Overview
 
 | Stage | Ideal | Features | Today in one line |
 |---|---|---|---|
-| 1. Get to know the shop | Read the shop's data; collect goals, preferences and house rules with a survey and interviews | 2 work, 2 partly | Knows the data, prices and open times. The shop's own rules, tone and policies are defaults or missing |
-| 2. Spot the opportunity | Find the new leads that did not book; explain the current state and the reasons | 3 work, 2 partly, 1 not yet | Finds them and reads what they said into tags and a status. Cannot yet say why they did not book, or whom to take first |
+| 1. Get to know the shop | Read the shop's data; collect goals, preferences and house rules with a survey and interviews | 2 work, 3 partly, 2 not yet | Knows the data, prices and open times. The shop's own rules, tone and policies are defaults or missing. Knows nothing about the industry or the local market |
+| 2. Spot the opportunity | Find the new leads that did not book; explain the current state and the reasons | 2 work, 3 partly, 1 not yet | Finds them and reads what they said into tags and a status. Cannot yet say why they did not book, or whom to take first |
 | 3. Set the plan | A follow-up plan: who to contact, how many steps, which channel, when, what to say | 3 partly | A default plan the shop has not confirmed; the agent writes each message, unreviewed |
-| 4. Carry it out | Start the plan and hand it to AI Receptionist to text and call | 3 work, 2 partly | Every message waits for you, the protections are code, delivery is to a simulated customer only |
+| 4. Carry it out | Start the plan and hand it to AI Receptionist to text and call | 4 work, 1 partly | Every message waits for you, the protections are code, delivery is to a simulated customer only |
 | 5. Handle replies and close | AI Receptionist takes replies, quotes, books; hands what it cannot handle to staff, with the conversation | 4 work, 2 partly | Answers, quotes, books and hands off, with a simulated customer or you typing |
 | 6. Report | Report how many entered the flow, replied and booked, and what needs the owner's decision | 2 work, 2 partly, 1 not yet | Real shop numbers and what waits for you. No summary of its own results, no Ask |
 | 7. Learn | Record each of Nick's edits and corrections, and follow them next time | 1 works, 1 partly, 1 not yet | Records them and reads them when writing a timed message. The effect is unproven |
 
-32 features: 15 work, 14 partly, 3 not yet.
+35 features: 15 work, 15 partly, 5 not yet.
 
 ## 1. Get to know the shop
 
@@ -83,6 +83,41 @@ Four things to know first:
   - Reading service and times out of past messages (tag specifics): *has*, on few leads because few wrote
   - Using where a lead left the online booking: *partly*; the meaning of that record is unconfirmed by engineering
 
+The next three features look beyond this one shop. None of them is in the current plan.
+
+### 1.5 Know the pet industry's numbers · Not yet
+
+- **Goal:** the agent can tell the owner whether the shop's numbers are good or bad: how its booking rate, reply time and prices compare with the industry.
+- **Why:** "60% of new leads booked" means nothing on its own; a benchmark turns a number into a judgment and into a target.
+- **Effect today:** none. The agent knows this shop's numbers and no number from outside it.
+- **Capabilities it needs:**
+  - Industry benchmarks from a trusted source (lead-to-booking rate, reply time, rebooking interval, price ranges): *missing*
+  - Anonymous comparison across many MoeGo shops: *missing*; this project reads one shop only, by design
+  - A way to keep the numbers dated and updated: *missing*
+
+### 1.6 Know the local market · Not yet
+
+- **Goal:** the agent knows what a customer's other choices are nearby: other groomers, their prices and how soon they can take a dog.
+- **Why:** a lead compares the shop with the one down the road; price and waiting time are judged against the neighbourhood, not the country.
+- **Effect today:** none. The agent only knows the shop's city and ZIP code.
+- **Capabilities it needs:**
+  - Nearby groomers, their services and prices: *missing*
+  - Local demand: households with pets, seasons, busy weeks: *missing*; the shop's own calendar shows its busy weeks only
+  - The shop's full address: *missing*
+  - A way to look things up outside this Mac: *missing*; the agent has no web access
+
+### 1.7 Know what pet businesses struggle with, and what the best ones do · Partly
+
+- **Goal:** the agent brings what works elsewhere: the usual problems of a grooming shop and how good shops solve them.
+- **Why:** an owner wants advice from someone who has seen many shops, not only a mirror of their own data.
+- **Effect today:** five knowledge entries that hold for any shop, read by the agent when it writes and replies: how a good message reads, how a new-lead follow-up works (answer fast, pick up abandoned bookings), how to run a conversation, consent and opt-out, grooming basics by breed. They are methods, not cases: no list of common problems, no example shops.
+- **Capabilities it needs:**
+  - General knowledge entries loaded into the model calls: *has*, five entries
+  - Each rule marked with its source: *has*
+  - The common struggles of pet businesses, with evidence: *missing*
+  - Examples of shops that do it well: *missing*
+  - The wider business knowledge base: *missing*; paused by your decision of 2026-12-14
+
 ## 2. Spot the opportunity
 
 **Ideal:** find the new leads that did not book; explain the current state and the reasons.
@@ -97,25 +132,45 @@ Four things to know first:
   - Telling a text staff wrote from an automatic one: *has*; the message codes are inferred, not confirmed by engineering
   - Leads and booking rate by source: *has*
 
-### 2.2 Pick the leads worth following up · Works
+### 2.2 Decide who is followed up, and how · Partly
 
-- **Goal:** a short, safe list instead of all 235.
-- **Why:** old leads and existing customers waste effort and annoy people; the owner must trust who is on the list.
-- **Effect today:** 45 leads; 24 can be texted, 21 have no permission. 187 are left out: 182 older than 30 days, 14 share a phone with a client, 3 came by call or text.
+- **Goal:** every lead that has not booked is treated as a prospect; the agent decides who is worked first and with which approach.
+- **Why:** however old a lead is, it is still a potential customer. Age changes its priority and the strategy that fits it, not whether it counts. Existing customers are left out because they belong to another task.
+- **Effect today:** only the newest leads are worked: 45 from the last 30 days, of which 24 can be texted and 21 have no permission. The 182 leads older than 30 days get nothing, because no strategy exists for them yet. 14 more share a phone with a client and 3 came by call or text.
 - **Capabilities it needs:**
-  - Selection rules in code: source, age, not a customer, no same-phone client with an appointment: *has*
+  - Selection rules in code: source, not a customer, no same-phone client with an appointment: *has*
   - Contact permission per lead: *has*
-  - Counts of why leads are left out: *has*; lead by lead: *missing*
+  - Counts of why leads are not worked: *has*; lead by lead: *missing*
+  - A strategy for leads older than 30 days, with its own priority, steps and wording: *missing*; today the code leaves them out, and no build piece covers it
 
 ### 2.3 Understand one lead at a glance · Works
 
 - **Goal:** open a lead and see who it is, what happened and where it stands.
-- **Why:** the owner approves messages lead by lead and needs the context in one place.
+- **Why:** leads move forward on their own, but the owner can look in and take over at any time, so the whole context has to be in one place.
 - **Effect today:** pet and breed, source, where it left the online booking, the team's texts, every message as a chat, and one of seven states. First name only.
 - **Capabilities it needs:**
   - Lead details and full message history: *has*
   - Seven states, with a state reached in a test labelled as a test: *has*
   - Privacy: never a last name, phone or email on the page: *has*
+  - The owner takes over a lead and answers the customer in the page: *missing*; today a handed-off lead only shows a note asking the owner to take over
+  - Leads moving forward without the owner: *partly*; replies in a conversation go out on their own, but every timed message still waits for approval (feature 4.1)
+
+The seven states. A lead has exactly one at any time:
+
+| State | Meaning | What happens next |
+|---|---|---|
+| Not contacted | Nobody at the shop has written to the lead since it came in | Step one: the first call |
+| Contacted, no reply | Staff wrote a text; the customer never answered | The day 7 text, then the day 30 email |
+| Replied, not booked | The customer answered but has not booked | A nudge after 2 quiet days |
+| Booked | At least one appointment; a cancelled one counts | The follow-up ends |
+| Not interested | The customer said they do not need it now | The follow-up ends; not put on the do-not-contact list |
+| Opted out | The customer replied STOP or a similar word, or clearly asked not to be contacted | Never contacted again |
+| Handed off | Passed to staff: the customer asked for a person, complained, or asked something the agent cannot answer | The agent stops replying and waits for staff |
+
+- The first three mean the lead is still being followed up; the other four stop the follow-up.
+- They are checked in a fixed order: booked first, then opted out, handed off, not interested, and only then the first three. A lead that replied and also booked is "booked".
+- "Contacted" counts only a text a staff member wrote; an automatic MoeGo reminder or confirmation does not.
+- Today, among the 45 leads being worked: 16 not contacted, 22 contacted with no reply, 5 replied and not booked, 2 opted out. "Not interested" and "handed off" have come up in test conversations only.
 
 ### 2.4 Read what leads said: tags and a status · Partly
 
@@ -134,22 +189,27 @@ Four things to know first:
 
 ### 2.5 Explain why leads did not book · Partly
 
-- **Goal:** the owner learns which kinds of leads book later and which do not.
-- **Why:** it tells the shop what to fix and tells the agent whom to spend effort on.
-- **Effect today:** a table from a command: of 301 leads with no appointment after the first hour, 66 booked later (22%), split by age, source, tag and status. Every tag group is under 30 leads, so it supports no conclusion yet.
+- **Goal:** the owner learns which kinds of leads book later and which do not, and the agent keeps learning from each new result and turns what it learns into suggestions: what the shop should change, and what the agent itself should do differently.
+- **Why:** it tells the shop what to fix and tells the agent whom to spend effort on. The reasons are not found once: they shift with the season, the prices and the team, so an explanation that is never updated goes stale, and a reason with no suggestion attached leaves the owner with nothing to act on.
+- **Effect today:** a table from a command: of 301 leads with no appointment after the first hour, 66 booked later (22%), split by age, source, tag and status. Every tag group is under 30 leads, so it supports no conclusion yet. The table is computed once from history; the agent does not learn from new results and gives no suggestion.
 - **Capabilities it needs:**
   - Booking rates per group of leads, from history: *has*, command line only
   - The same table on the page: *missing*
   - Enough tagged leads to trust a rate: *missing*
   - A written explanation or conclusion: *missing*
+  - Learning that continues: the reasons are worked out again as new leads, replies and bookings come in: *missing*; today the data is one copy made by hand
+  - Suggestions to the owner from what it learned (for example "answer online-booking leads within the hour"): *missing*; piece 9, review and report, is the nearest plan and is not decided yet
+  - Suggestions it applies to its own plan, as proposals the owner accepts: *missing*
 
 ### 2.6 Know whom to follow up first · Not yet
 
 - **Goal:** the list is ordered, with a reason on each lead.
-- **Why:** the owner's time is the limit; the best leads should not wait behind weak ones.
+- **Why:** the owner's time is the limit; the best leads should not wait behind weak ones. Priority matters even more later, for filling openings: when a few open times must go to the right customers, the agent has to know whom to offer them to first.
 - **Effect today:** none. Planned as T4: three bands from fixed rules, one line of reason. It only orders the work.
 - **Capabilities it needs:**
   - Band rules the owner can change: *missing*
+  - A different strategy per band and per age of lead, not only an order: *missing*, not in the current plan
+  - The same priority used to fill openings (who is offered an open time first): *missing*; filling openings is another task, outside this test version
   - A reason line per lead: *missing*
   - A list on the page sorted by band: *missing*
 
@@ -196,18 +256,20 @@ The plan in use (from the Nick demo; **not confirmed by the shop**):
 
 - **Goal:** a "Saturday mornings only" customer is offered Saturday morning; a lead who asked the price gets the price.
 - **Why:** this is where tags pay off; without it they are labels nobody uses.
-- **Effect today:** just built, not checked. 15 of the 18 tags now change what the agent does. On the real data: 4 leads get times that fit their limits, 3 may be quoted a price, 6 get no nudge. 16 leads with no message on file get a first message built from what their record holds.
+- **Effect today:** new in T3; you have not used it yet. 15 of the 18 tags now change what the agent does. On the real data: 4 leads get times that fit their limits, 3 may be quoted a price, 6 get no nudge. 16 leads with no message on file get a first message built from what their record holds.
 - **Capabilities it needs:**
-  - An action for each tag, and code rules for five of them: *partly*, just built
-  - A list price in a timed message when weight and service are known: *partly*, just built
-  - A first message for leads with no messages: *partly*, just built
+  - An action for each tag, and code rules for five of them: *has*, new in T3
+  - A list price in a timed message when weight and service are known: *has*, new in T3
+  - A first message for leads with no messages: *has*, new in T3
   - Proof that these messages do better: *missing*
 
 ## 4. Carry it out
 
 **Ideal:** start the plan and hand it to AI Receptionist to text and call.
 
-### 4.1 Every message goes past you first · Works
+### 4.1 Every message goes past you first (demo only) · Works
+
+Demo only: approving every timed message is how the test version works. In the product, leads move forward on their own and the owner can look in and take over at any time.
 
 - **Goal:** nothing reaches a customer that the owner has not seen.
 - **Why:** it is the condition for trusting a new agent, and each correction teaches it.
@@ -218,7 +280,9 @@ The plan in use (from the Nick demo; **not confirmed by the shop**):
   - A rewrite that comes back at once: *has*; not yet confirmed with a live call
   - A second check when you approve: an opt-out or a booking in the meantime withdraws the message: *has*
 
-### 4.2 Never contact someone who should not be contacted · Works
+### 4.2 Never contact someone who should not be contacted (controlled by AI Receptionist) · Works
+
+Controlled by AI Receptionist: in the product this check belongs to AI Receptionist, which does the sending. In the test version the agent's own code rules do it.
 
 - **Goal:** no message to anyone without permission, who opted out, or who is already a customer.
 - **Why:** this is the legal and reputational risk of any outreach; one wrong text costs more than many missed ones.
@@ -229,18 +293,22 @@ The plan in use (from the Nick demo; **not confirmed by the shop**):
   - Existing customers and same-phone clients left out: *has*
   - Rules as code that neither a rules file nor the model can switch off: *has*
 
-### 4.3 Hold back when a customer is unhappy or said "do not contact" · Partly
+### 4.3 Hold back when a customer is unhappy or said "do not contact" (controlled by AI Receptionist) · Works
+
+Controlled by AI Receptionist: in the product this check belongs to AI Receptionist, which talks to the customer. In the test version the agent's own code rules do it.
 
 - **Goal:** an angry or complaining customer goes straight to the owner; an unhappy one gets no nudge; "do not contact" in the customer's own words is respected.
 - **Why:** a cheerful automatic text to an upset customer is the worst thing an agent can do.
-- **Effect today:** just built, not checked. 13 leads whose messages asked not to be contacted wait for your yes or no in "Needs you"; the 2 of them in the task are held until you answer.
+- **Effect today:** new in T3; you have not used it yet. 13 leads whose messages asked not to be contacted wait for your yes or no in "Needs you"; the 2 of them in the task are held until you answer.
 - **Capabilities it needs:**
-  - A status rule in code: *partly*, just built
-  - "Do not contact" from a tag confirmed by you by hand, never automatic: *partly*, just built
-  - For an unhappy customer, replies in a conversation wait for you too: *partly*, just built
-  - A complaint handed off by code, not by the model's judgment: *partly*, just built
+  - A status rule in code: *has*, new in T3
+  - "Do not contact" from a tag confirmed by you by hand, never automatic: *has*, new in T3
+  - For an unhappy customer, replies in a conversation wait for you too: *has*, new in T3
+  - A complaint handed off by code, not by the model's judgment: *has*, new in T3
 
-### 4.4 Keep customer details away from the model · Works
+### 4.4 Keep customer details away from the model (demo only) · Works
+
+Demo only: this is how the test version handles data on this Mac, not a feature of the product.
 
 - **Goal:** the shop can use an AI model without handing over its customer list.
 - **Why:** the data is the shop's customers'; this is what allowed real lead data to be used at all.
@@ -251,7 +319,9 @@ The plan in use (from the Nick demo; **not confirmed by the shop**):
   - A log of every call on the page: *has*
   - Your API key kept in a local file, never shown again: *has*
 
-### 4.5 Deliver, and move the lead on · Partly
+### 4.5 Deliver, and move the lead on (demo only) · Partly
+
+Demo only: delivery to a simulated customer and a clock per lead are how the test version stands in for real sending. In the product, AI Receptionist sends and real time moves the lead on.
 
 - **Goal:** an approved message goes out and the lead moves to its next step.
 - **Why:** a plan only works if step two follows step one.
@@ -279,7 +349,9 @@ Everything here runs with a simulated customer or with you typing. On a copy of 
   - You typing as the customer in the Chat tab: *has*
   - A person's review of the conversations: *partly*, 2 of 20 read
 
-### 5.2 Quote a price · Works
+### 5.2 Quote a price (ask Nick) · Works
+
+Ask Nick: whether and how the agent should quote (ask weight and service first, quote the list price, never a discount) is our own choice so far. Nick has not been asked.
 
 - **Goal:** a customer who asks the price gets the right one.
 - **Why:** price is the most common first question, and a wrong quote becomes a dispute at the counter.
@@ -302,7 +374,9 @@ Everything here runs with a simulated customer or with you typing. On a copy of 
   - Writing the booking into MoeGo: *missing*, never in this test version
   - Two dogs in one conversation: *missing*, no build piece covers it
 
-### 5.4 Hand off what it cannot handle · Partly
+### 5.4 Hand off what it cannot handle (taken over by AI Receptionist) · Partly
+
+Taken over by AI Receptionist: in the product AI Receptionist takes this on, deciding when to hand a conversation to staff and passing it along. The result must come back to Growth Agent and be synced into the client info. In the test version the agent's own rules do it.
 
 - **Goal:** anything the agent should not answer reaches a person, with the conversation.
 - **Why:** an agent that guesses on a complaint or a policy does damage; a clean hand-off keeps the customer.
@@ -310,10 +384,13 @@ Everything here runs with a simulated customer or with you typing. On a copy of 
 - **Capabilities it needs:**
   - At once when the customer asks for a person, and after the 8th customer message, by code: *has*
   - A short brief for the staff member: *has*
-  - A complaint handed off by code: *partly*, just built
+  - A complaint handed off by code: *has*, new in T3
   - The shop's policies, so fewer questions need a person: *missing*
+  - The result returned by AI Receptionist to Growth Agent and synced into the client info (handed off, to whom, why): *missing*; the test version has no AI Receptionist and writes nothing to MoeGo
 
-### 5.5 Respect "stop" and "not interested" · Works
+### 5.5 Respect "stop" and "not interested" (taken over by AI Receptionist) · Works
+
+Taken over by AI Receptionist: in the product AI Receptionist takes this on, recognising "stop" and "not interested" in the conversation and acting on it. The result must come back to Growth Agent and be synced into the client info. In the test version the agent's own rules do it.
 
 - **Goal:** a customer who says no is left alone, and the two kinds of no are told apart.
 - **Why:** "stop" is permanent and a legal matter; "not now" only ends this follow-up.
@@ -323,14 +400,20 @@ Everything here runs with a simulated customer or with you typing. On a copy of 
   - An opt-out said in other words, recorded by the agent in a conversation: *has*
   - "Not interested" ends the follow-up without a do-not-contact entry: *has*
   - Nail trims only: the booking link is sent instead: *partly*, the link is not filled in
+  - The result returned by AI Receptionist to Growth Agent and synced into the client info (opted out, not interested): *missing*; the test version has no AI Receptionist and writes nothing to MoeGo
 
-### 5.6 Test again and again · Partly
+### 5.6 Run simulations (demo only) · Partly
 
-- **Goal:** the owner can try the agent, change something and try again.
-- **Why:** nobody trusts an agent after one run.
-- **Effect today:** one command puts the simulation back to its start and keeps everything you did.
+Demo only: running conversations against simulated customers is how the test version stands in for real customers. It is not a feature of the product.
+
+- **Goal:** the owner can run a round against simulated customers, correct the agent and run another, and each new round starts with the memory of the rounds before.
+- **Why:** nobody trusts an agent after one run. A simulation that forgets every correction teaches nothing; the point of running round after round is to see whether what was remembered changed what the agent does.
+- **Effect today:** one command puts the simulation back to its start and keeps everything you did, the memory included: your edits, rejection reasons and rewrite comments stay, so the next round's timed messages are written with them. Replies in a conversation do not read the memory yet.
 - **Capabilities it needs:**
   - A reset that never removes your own actions: *has*
+  - Memory kept across resets (your corrections, the tag list, real tags, the log of model calls): *has*
+  - Memory used in the next round: *partly*; in timed messages yes, in conversation replies no (feature 7.2)
+  - Seeing what changed between two rounds because of the memory: *missing*
   - A reset button on the page: *missing*
 
 ## 6. Report
@@ -351,10 +434,10 @@ Everything here runs with a simulated customer or with you typing. On a copy of 
 
 - **Goal:** one list of everything only the owner can decide.
 - **Why:** the agent is only as fast as the owner's answers; scattered questions get missed.
-- **Effect today:** "Needs you" lists the 14 messages to approve. The 13 "stop contacting?" confirmations are just built, not checked.
+- **Effect today:** "Needs you" lists the 14 messages to approve. The 13 "stop contacting?" confirmations are new in T3 and wait for your answer.
 - **Capabilities it needs:**
   - Messages waiting for approval, with a count: *has*
-  - "Confirm: stop contacting?" items: *partly*, just built
+  - "Confirm: stop contacting?" items: *has*, new in T3
   - Hand-offs collected in the same list: not confirmed from the code
 
 ### 6.3 See what the agent brought in · Partly
@@ -432,12 +515,12 @@ Everything here runs with a simulated customer or with you typing. On a copy of 
 
 ## What comes next
 
-Planned order: T3 (finishing), piece 8, T4, piece 9.
+Planned order: piece 8 (being built now), T4, piece 9.
 
 | To build | Feature it fills | Status |
 |---|---|---|
-| T3: rules for unhappy, angry and complaining customers; an action per tag; a first message for leads with no messages; a price in a timed message | 3.3, 4.3, 5.4, 6.2 | Just built, being finished and checked |
-| Piece 8: ask the agent, as the shop owner; a rule change saved as a proposal | 6.5, 7.3 | Planned |
+| T3: rules for unhappy, angry and complaining customers; an action per tag; a first message for leads with no messages; a price in a timed message | 3.3, 4.3, 5.4, 6.2 | Built today |
+| Piece 8: ask the agent, as the shop owner; a rule change saved as a proposal | 6.5, 7.3 | Being built now |
 | T4: lead priority in three bands, with a reason line | 2.6 | Planned |
 | Piece 9: review and report | 6.3, 7.3 | Decided after piece 8 |
 
@@ -447,7 +530,7 @@ Waiting for you, not for a build:
 |---|---|
 | Read the 16 messages the agent wrote, and approve, edit or reject them | 3.2, 4.1 |
 | Review 30 tagged leads | 2.4 |
-| Answer the 13 "stop contacting?" items, once T3 is checked | 4.3 |
+| Answer the 13 "stop contacting?" items in "Needs you" | 4.3 |
 | Read some of the test conversations | 5.1 |
 | The shop's real content in place of the defaults, the booking link, the full address, and its policies | 1.3 |
 
@@ -455,7 +538,9 @@ Not in the current plan:
 
 | What | Feature |
 |---|---|
+| A strategy for leads older than 30 days | 2.2, 2.6 |
 | Survey and interviews | 1.3 |
+| Industry numbers, the local market, the struggles and best examples of pet businesses | 1.5, 1.6, 1.7 |
 | Reading data automatically or live (left out on purpose) | 1.1 |
 | Confirming or changing the plan on the page | 3.1 |
 | Sending to a real person through AI Receptionist; writing bookings into MoeGo (never, by design of this test version) | 4.5, 5.3 |
