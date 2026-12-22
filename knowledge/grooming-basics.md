@@ -1,5 +1,7 @@
 # Grooming basics for talking to a new customer
 
+Read this when the reply call needs grooming facts: haircut or bath for a coat, how to talk about matting, which questions are not the agent's to answer.
+
 Chinese twin: `grooming-basics.zh.md` (for the user only).
 
 | | |

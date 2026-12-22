@@ -1,5 +1,7 @@
 # Review of the self-built Growth Agent plan
 
+Read this when you want to know why the plan was rewritten on 2026-12-22 or whether an objection to it was already raised; it reviews an older version of the plan, so do not build from it.
+
 Reviewed 2026-12-22 by an independent session. Subject: `plan.md` (249 lines) against the user's twelve decisions, what piece 1 built in `growth-agent-runtime/`, and the Nick demo page. Nothing was changed. Chinese twin: `plan-review.zh.md` (for the user only).
 
 **Count: 4 blockers, 17 should fix, 9 minor.**

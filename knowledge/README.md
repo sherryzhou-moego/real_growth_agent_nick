@@ -1,5 +1,7 @@
 # knowledge/: what the agent knows that is not about one shop
 
+Read this when you add or change a knowledge entry, or need to know which entries each model call loads.
+
 Chinese twin: `README.zh.md` (for the user only). Set up 2026-12-22. Five entries, written 2026-12-22.
 
 ## What goes where

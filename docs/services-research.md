@@ -1,5 +1,7 @@
 # Liberty Dog Spa: what it offers and what new customers book
 
+Read this when you need the evidence behind Liberty Dog Spa's services, prices and what first-time customers book, or before you change `growth-agent-runtime/shops/liberty-dog-spa/services.yaml`.
+
 Written 2026-12-22. Chinese twin: `services-research.zh.md` (for the user only). Structured version for the runtime: `growth-agent-runtime/shops/liberty-dog-spa/services.yaml`.
 
 | | |

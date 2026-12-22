@@ -1,5 +1,7 @@
 # Agent standards: how the Growth Agent behaves in this project
 
+Read this when you build or review any model call that writes for the shop (timed message, reply, review write-up, Ask panel) and need the conduct rules: what a good message is, how to treat the owner's edits, what may be claimed as a result.
+
 Chinese twin: `agent-standards.zh.md` (for the user only).
 
 | | |

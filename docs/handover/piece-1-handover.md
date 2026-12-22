@@ -1,5 +1,7 @@
 # Piece 1 hand-over: data layer and lead monitor (2026-12-22)
 
+Read this when you work on the snapshot, `check` or the lead monitor (piece 1), or need the data traps piece 1 found: consent columns, message codes, tables not to rely on.
+
 Built against the plan as it stood at about 13:00 on 2026-12-22 (9 pieces, new-lead scope, hand-run pull, sections 1.7 to 1.9 present). Code: `growth-agent-runtime/`. Counts only below.
 
 ## Commands (from growth-agent-runtime/)

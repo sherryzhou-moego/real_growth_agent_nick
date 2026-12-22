@@ -1,5 +1,7 @@
 # Conversation handling: from a reply to a booking, or to a hand-off
 
+Read this when you build or review the call that replies in a conversation: when to ask, quote, offer a time, book, stop or hand off.
+
 Chinese twin: `conversation-handling.zh.md` (for the user only).
 
 | | |

@@ -1,5 +1,7 @@
 # Liberty Dog Spa：店里卖什么，新客户订什么
 
+什么时候读：需要 Liberty Dog Spa 的服务、价格和新客户首次预约内容背后的依据时读，或在修改 `growth-agent-runtime/shops/liberty-dog-spa/services.yaml` 之前读。
+
 写于 2026-12-22。英文主文件：`services-research.md`（AI 只读写英文版）。给运行时用的结构化版本：`growth-agent-runtime/shops/liberty-dog-spa/services.yaml`。
 
 | | |

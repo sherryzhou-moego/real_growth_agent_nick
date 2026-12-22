@@ -1,5 +1,7 @@
 # New-lead follow-up: what a timed message should be
 
+Read this when you build or review the call that writes a timed message, or the playbook's steps: what the first contact says, how later steps differ, when to write nothing and stop.
+
 Chinese twin: `new-lead-follow-up.zh.md` (for the user only).
 
 | | |

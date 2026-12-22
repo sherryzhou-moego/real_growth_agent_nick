@@ -1,0 +1,35 @@
+# Index of documents
+
+Read this when you need to find which document answers a question, or when you add, move or remove a document in this project.
+
+Every English document is listed here with its "read this when" sentence. The sentence is the same as the line directly under the document's title: change both together. Each document has a Chinese twin at the same path ending in `.zh.md`, for the user only (AI does not read it); `CLAUDE.md` has none. Paths start at this folder.
+
+When you add a document: open it with one "Read this when ..." sentence under the title, write its `.zh.md` twin, and add its row here and in `INDEX.zh.md`.
+
+| Document | Read this when |
+|---|---|
+| **Project root** | |
+| `CLAUDE.md` | Loaded by every session, so it has no opening sentence: the hard constraints, the commands, the folder layout and the rules for code. |
+| `README.md` | Read this when you first open the project or need to know what is built so far, how to run it, and what each command and the page show. |
+| `INDEX.md` | Read this when you need to find which document answers a question, or when you add, move or remove a document in this project. |
+| **`docs/`: about the project** | |
+| `docs/plan.md` | Read this when you start any build piece or need a design decision (scope, hard constraints, guardrails, what each model call receives, the build sequence, open questions); it wins over every other document here. |
+| `docs/plan-review.md` | Read this when you want to know why the plan was rewritten on 2026-12-22 or whether an objection to it was already raised; it reviews an older version of the plan, so do not build from it. |
+| `docs/services-research.md` | Read this when you need the evidence behind Liberty Dog Spa's services, prices and what first-time customers book, or before you change `growth-agent-runtime/shops/liberty-dog-spa/services.yaml`. |
+| `docs/nick-data-inventory.md` | Read this when you need to know which Redshift tables and columns hold the shop's data, how many rows to expect, or what is still unconfirmed with engineering, for example before you add a snapshot query or read a `check` result. |
+| **`docs/handover/`: notes the build sessions left** | |
+| `docs/handover/piece-1-handover.md` | Read this when you work on the snapshot, `check` or the lead monitor (piece 1), or need the data traps piece 1 found: consent columns, message codes, tables not to rely on. |
+| `docs/handover/piece-2b-handover.md` | Read this when you change the local server, `state.json` or how the page shows real leads (piece 2b), or when you start piece 3a. |
+| `docs/handover/lead-definition-finding.md` | Read this when you need the history of how "lead" and "booked" were defined and matched to the demo's numbers; the definitions in force are at the top of `growth-agent-runtime/core/leads.py`. |
+| `docs/handover/services-research-handover.md` | Read this when you need the short version of the services research (row filters, traps, key counts) without opening the full `growth-agent-runtime/docs/services-research.md`. |
+| **`knowledge/`: what the agent knows that is not about one shop** | |
+| `knowledge/README.md` | Read this when you add or change a knowledge entry, or need to know which entries each model call loads. |
+| `knowledge/agent-standards.md` | Read this when you build or review any model call that writes for the shop (timed message, reply, review write-up, Ask panel) and need the conduct rules: what a good message is, how to treat the owner's edits, what may be claimed as a result. |
+| `knowledge/new-lead-follow-up.md` | Read this when you build or review the call that writes a timed message, or the playbook's steps: what the first contact says, how later steps differ, when to write nothing and stop. |
+| `knowledge/conversation-handling.md` | Read this when you build or review the call that replies in a conversation: when to ask, quote, offer a time, book, stop or hand off. |
+| `knowledge/consent-and-opt-out.md` | Read this when you need to decide whether a lead may be messaged on a channel, what every text and email must carry, or what to do when a customer asks to stop. |
+| `knowledge/grooming-basics.md` | Read this when the reply call needs grooming facts: haircut or bath for a coat, how to talk about matting, which questions are not the agent's to answer. |
+| **`web/`: the local page** | |
+| `web/live-agent-notes.md` | Read this when you are about to change `web/index.html`: what differs from the demo's `01-main`, where the page reads its lead data, and how to preview it. Piece 2a's hand-over is this file. |
+
+Which knowledge entries each model call loads is in the table "How entries reach the model" in `knowledge/README.md`; it is not repeated here.

@@ -1,5 +1,7 @@
 # Consent and opt-out: operating rules for a US shop
 
+Read this when you need to decide whether a lead may be messaged on a channel, what every text and email must carry, or what to do when a customer asks to stop.
+
 Chinese twin: `consent-and-opt-out.zh.md` (for the user only).
 
 | | |

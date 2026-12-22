@@ -1,0 +1,37 @@
+# 文档索引
+
+什么时候读：需要找出哪份文档能回答某个问题时读，或在本项目里新增、移动、删除文档时读。
+
+英文主文件：`INDEX.md`（AI 只读写英文版）。本文件是给用户看的中文对照。
+
+这里列出每一份英文文档和它的“什么时候读”一句话。这句话和文档标题下面的那一行相同：两处要一起改。每份文档在同一路径下有一个以 `.zh.md` 结尾的中文对照，只给用户看（AI 不读）；`CLAUDE.md` 没有中文对照。路径从本文件夹开始。
+
+新增文档时：在标题下写一句 “Read this when ...”，写好它的 `.zh.md` 对照，并在这里和 `INDEX.md` 各加一行。
+
+| 文档 | 什么时候读 |
+|---|---|
+| **项目根目录** | |
+| `CLAUDE.md` | 每个会话都会加载，所以没有开头句：硬性约束、命令、文件夹结构和写代码的规则。 |
+| `README.md` | 第一次打开这个项目时读，或需要知道目前建好了什么、怎么运行、每条命令和页面展示什么时读。 |
+| `INDEX.md` | 需要找出哪份文档能回答某个问题时读，或在本项目里新增、移动、删除文档时读。 |
+| **`docs/`：关于项目的文档** | |
+| `docs/plan.md` | 开始任何一个搭建块，或需要查一项设计决定（范围、硬性约束、护栏、每次模型调用收到什么、搭建顺序、未决问题）时读；它与这里其他文档不一致时，以它为准。 |
+| `docs/plan-review.md` | 想知道计划为什么在 2026-12-22 重写，或某个对计划的异议是否已经有人提过时读；它评审的是计划的旧版本，不要照它来搭建。 |
+| `docs/services-research.md` | 需要 Liberty Dog Spa 的服务、价格和新客户首次预约内容背后的依据时读，或在修改 `growth-agent-runtime/shops/liberty-dog-spa/services.yaml` 之前读。 |
+| `docs/nick-data-inventory.md` | 需要知道这家店的数据在 Redshift 的哪些表和列里、应该有多少行、哪些还没和工程师确认时读，例如在新增一条快照查询或看 `check` 结果之前。 |
+| **`docs/handover/`：搭建会话留下的交接说明** | |
+| `docs/handover/piece-1-handover.md` | 要改快照、`check` 或线索监控（第 1 块）时读，或需要第 1 块发现的数据陷阱时读：同意相关的列、消息代码、不能依赖的表。 |
+| `docs/handover/piece-2b-handover.md` | 要改本地服务器、`state.json` 或页面展示真实线索的方式（第 2b 块）时读，或开始第 3a 块时读。 |
+| `docs/handover/lead-definition-finding.md` | 需要了解“线索”和“已预约”是怎么定义出来、怎么和演示页数字对上的这段经过时读；现行定义在 `growth-agent-runtime/core/leads.py` 的开头。 |
+| `docs/handover/services-research-handover.md` | 只需要服务调研的简短版（行过滤条件、陷阱、关键数量），不想打开完整的 `growth-agent-runtime/docs/services-research.md` 时读。 |
+| **`knowledge/`：agent 知道的、不属于某一家店的知识** | |
+| `knowledge/README.md` | 要新增或修改一个知识条目，或需要知道每次模型调用加载哪些条目时读。 |
+| `knowledge/agent-standards.md` | 要搭建或检查任何一个替店铺写内容的模型调用（定时消息、回复、复盘总结、Ask 面板），需要行为准则时读：什么算好消息、怎么对待店主的修改、哪些成果可以声称。 |
+| `knowledge/new-lead-follow-up.md` | 要搭建或检查写定时消息的那次调用，或 playbook 的各个步骤时读：第一次联系说什么、后面每一步有什么不同、什么时候什么都不写并停下。 |
+| `knowledge/conversation-handling.md` | 要搭建或检查在对话中回复的那次调用时读：什么时候提问、报价、给出时间、预约、停下或转交。 |
+| `knowledge/consent-and-opt-out.md` | 需要判断某条线索能否在某个渠道收到消息、每条短信和邮件必须带什么、客户要求停止时怎么办时读。 |
+| `knowledge/grooming-basics.md` | 回复调用需要美容知识时读：某种毛发该剪毛还是洗澡、怎么谈打结、哪些问题不该由 agent 回答。 |
+| **`web/`：本地页面** | |
+| `web/live-agent-notes.md` | 准备修改 `web/index.html` 时读：它和演示页 `01-main` 有什么不同、页面从哪里读线索数据、怎么预览。第 2a 块的交接说明就是这份文件。 |
+
+每次模型调用加载哪些知识条目，见 `knowledge/README.md` 里的“条目怎样到达模型”一表；这里不重复。

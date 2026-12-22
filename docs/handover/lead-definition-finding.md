@@ -1,5 +1,7 @@
 # Lead definition (found 2026-12-22 by the plan session)
 
+Read this when you need the history of how "lead" and "booked" were defined and matched to the demo's numbers; the definitions in force are at the top of `growth-agent-runtime/core/leads.py`.
+
 - `customer_type = 'LEAD'` in `dim_10mins.dim_company_customer_hf` holds only leads who have NOT converted. A lead who becomes a client turns into `CUSTOMER`. So the inventory's "60 to 90 new leads a month" undercounts.
 - New records per week with `client_created_from in ('ob','if')`, both types together, match the Nick demo's leads-by-week (e.g. week of 2026-11-16: 32 LEAD + 12 CUSTOMER = 44; demo says 44).
 - Use: lead = new record created from online booking or intake form, any current type; "booked" from the appointment table. Acceptance test: reproduce the demo's Dec 14 numbers (last 8 full weeks: 224 leads, 127 booked, 97 not booked; `demos/nick/data/facts.md`).

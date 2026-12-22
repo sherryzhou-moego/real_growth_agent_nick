@@ -1,5 +1,7 @@
 # Services research hand-over (2026-12-22)
 
+Read this when you need the short version of the services research (row filters, traps, key counts) without opening the full `growth-agent-runtime/docs/services-research.md`.
+
 Files: `growth-agent-runtime/shops/liberty-dog-spa/services.yaml`, `growth-agent-runtime/docs/services-research.md` (+ `.zh.md`). Snapshot and the shop's public menu page only; Redshift not queried. Counts only.
 
 - Active catalog: `services.status_name = 'Normal'` = 12 services + 16 add-ons (of 292). Groom and Bath in 5 weight bands, 2 flat nail services. Price depends on weight only; 98% of rows at list since 2026-05. Prices rose 2026-02 to 2026-04: ignore earlier prices.

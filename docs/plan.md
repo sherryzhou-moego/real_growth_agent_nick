@@ -1,5 +1,7 @@
 # Self-built Growth Agent: build plan
 
+Read this when you start any build piece or need a design decision (scope, hard constraints, guardrails, what each model call receives, the build sequence, open questions); it wins over every other document here.
+
 Written 2026-12-22. Rewritten the same day after an independent review (`plan-review.md`); this version replaces all earlier ones. Chinese twin: `plan.zh.md` (for the user only).
 
 | | |

@@ -1,5 +1,7 @@
 # 服务调研交接（2026-12-22）
 
+什么时候读：只需要服务调研的简短版（行过滤条件、陷阱、关键数量），不想打开完整的 `growth-agent-runtime/docs/services-research.md` 时读。
+
 英文原文：`services-research-handover.md`（AI 只读写英文版）。
 
 文件：`growth-agent-runtime/shops/liberty-dog-spa/services.yaml`、`growth-agent-runtime/docs/services-research.md`（以及 `.zh.md`）。只用了快照和这家店公开的服务菜单页面；没有查 Redshift。只有计数。

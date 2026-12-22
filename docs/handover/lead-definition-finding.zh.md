@@ -1,5 +1,7 @@
 # 线索的定义（2026-12-22 由方案会话发现）
 
+什么时候读：需要了解“线索”和“已预约”是怎么定义出来、怎么和演示页数字对上的这段经过时读；现行定义在 `growth-agent-runtime/core/leads.py` 的开头。
+
 英文原文：`lead-definition-finding.md`（AI 只读写英文版）。
 
 - `dim_10mins.dim_company_customer_hf` 里的 `customer_type = 'LEAD'` 只包含还没有转化的线索。线索变成客户后会变成 `CUSTOMER`。所以数据盘点里的"每月 60 到 90 个新线索"是少算的。

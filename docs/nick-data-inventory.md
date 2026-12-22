@@ -1,5 +1,7 @@
 # Nick's shop: what we can see in Redshift
 
+Read this when you need to know which Redshift tables and columns hold the shop's data, how many rows to expect, or what is still unconfirmed with engineering, for example before you add a snapshot query or read a `check` result.
+
 Pulled 2026-12-22 with `tools/rsq.sh` (read-only). Every number comes from a query run that day. No customer rows are stored here. Production data: do not publish.
 
 ## The account

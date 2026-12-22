@@ -1,5 +1,7 @@
 # Piece 2b hand-over: local server and real data in the page (2026-12-22)
 
+Read this when you change the local server, `state.json` or how the page shows real leads (piece 2b), or when you start piece 3a.
+
 Built against `growth-agent-runtime/docs/plan.md` sections 0, 1.4, 1.6, 1.10, 1.11 and row 2b of section 4. Counts only below. Chinese twin: `piece-2b-handover.zh.md` (for the user only).
 
 ## Commands (from growth-agent-runtime/)
