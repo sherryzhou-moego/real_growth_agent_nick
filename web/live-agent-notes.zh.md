@@ -215,6 +215,22 @@ Schedule 标签现在是预约状态页。它的数据是 `state.json` → `sche
 
 页面上没有的：编辑标签的动作或规则、编辑文本用的输入框、用户对停止标签的回答历史。
 
+## T4（2026 年 12 月 22 日）：列表里的 lead 优先级
+
+在 `web/index.html` 里搜索 `piece T4`。这些函数紧跟在 `livePeople` 后面。
+
+| 部分 | 位置和做法 |
+|---|---|
+| 数据 | `state.json` → 每条 lead 的 `priority`：已关闭的 lead 是 `null`；打开但不参加排序的是 `{ ranked: false, excluded, label, needs_you }`；其余是 `{ ranked: true, band, band_label, rule, backed_by, backed_label, reason, origin: "real", position, shown }`。`position` 是这条 lead 在处理顺序里的位置。`shown` 是 `null`，或者是用模拟或手打对话的数据算出的同一组字段，带那个来源。顶层 `priority`：`ranked`、`excluded`、`by_band`、`by_rule`、`excluded_by_reason`、`rules`（每条带 `text` 和 `backed_label`）、`band_labels`、`excluded_labels`。只用真实数据。`queue` 按处理顺序排列 |
+| 排序 | 新增排序项 "Priority"，在真实列表的 Sort 菜单里排第一，也是默认项（`taskUi`）。`livePriPlace(l)` 给出位置：先是不参加排序、需要用户处理的 lead，然后按 `position`，然后是其余的。其他排序项和之前一样 |
+| 行 | `livePriLine(l)` 在 `renderPersonLine` 里给名字下面加一行：档位标签（高是绿色、中是琥珀色、低是灰色）和理由；不参加排序的 lead 显示 "Needs you" 和原因。有对话档位时显示那个档位和它的来源，旁边是 "(real: ...)" |
+| 抽屉 | `livePriInfo(l)` 在 lead 的事实里加一行 "Priority"：档位、理由、规则的依据，以及 "It only orders the list" |
+| 框 | `livePriorityHtml()`，在渠道表上方（`renderNums`）：各档数量、多少条不参加排序和原因、一句话说明哪些规则有历史数据支持、哪些是店主的判断，以及放在 `details` 元素里的规则本身 |
+
+来自 `state.json` 的每个字符串都经过 `esc()`。理由那一句由服务器用时间长短和标签名称拼出并在那里打码；绝不包含消息原文。
+
+页面上没有的：编辑规则（规则在 `rules.yaml` 里）、按档位筛选、Dashboard 草稿行上的档位（草稿按处理顺序排列，没有标签）。
+
 ## 第 8 块（2026 年 12 月 22 日）：Ask 面板
 
 在 `web/index.html` 里搜索 `piece 8`（6 处标记）。右侧由 “Ask” 按钮打开的聊天，现在是真正的 Ask 面板：用户以店主身份提问，由服务器回答（`../docs/handover/piece-8-handover.md`）。演示里按脚本走的聊天（`chatAsk`、`ASKS`、规则对话、设置对话）还在文件里，但永远不会被执行到。

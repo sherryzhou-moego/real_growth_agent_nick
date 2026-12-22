@@ -162,7 +162,8 @@ def schedule_state(schedule, bookings, briefs, clock_time) -> dict:
 
 def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, content=None, actions=None, memory=None,
                 schedule=None, bookings=None, tags=None, tag_labels=None, tag_summary=None, talks=None, chats=None,
-                groomers=None, tag_needs=None, statuses=None, status_labels=None, held=None, proposals=None) -> dict:
+                groomers=None, tag_needs=None, statuses=None, status_labels=None, held=None, proposals=None,
+                ranks=None) -> dict:
     """monitor = the dict in leads.json; con = the snapshot (read-only).
 
     plan = core.planner.evaluate(...) and content = the shop content it used; without them the
@@ -173,7 +174,26 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
     first name}: the conversations (piece 7b). Their rows are simulated or typed, never real.
     """
     talks, chats, groomers = talks or {}, chats or {}, groomers or {}
-    from core import tags as shop_tags
+    from core import priority, tags as shop_tags
+    # Piece T4: ranks = core.priority.evaluate(...). `position` is a lead's place in the working order.
+    ranks = ranks or {}
+    positions = {cid: i + 1 for i, cid in enumerate(sorted((c for c, e in ranks.items() if "shown" in e),
+                                                           key=lambda c: priority.sort_key(ranks, c)))}
+
+    def page_priority(cid):
+        """None = not ranked because the lead is closed. `ranked: False` = outside the ranking, with why.
+        Else the band from real rows, and `shown` when a simulated or typed conversation gives another view."""
+        entry = ranks.get(cid)
+        if not entry:
+            return None
+        if "excluded" in entry:
+            return {"ranked": False, "excluded": entry["excluded"], "label": entry["excluded_label"],
+                    "needs_you": entry["excluded"] != "opted_out"}
+        view = lambda r, origin: {"band": r["band"], "band_label": r["band_label"], "rule": r["rule"],
+                                  "backed_by": r["backed_by"], "backed_label": priority.BACKED_LABELS[r["backed_by"]],
+                                  "reason": mask(r["reason"]), "origin": origin}
+        return {"ranked": True, **view(entry["priority"], ORIGIN_REAL), "position": positions[cid],
+                "shown": view(entry["shown"], entry["shown_origin"]) if entry["shown_origin"] != ORIGIN_REAL else None}
     by_message = {}
     for a in actions or ():
         by_message.setdefault(a["message_id"], []).append(a)
@@ -363,6 +383,9 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             # Piece T3: this lead's "Needs you" items (see above). `has_pet`: for "No messages yet", what is known.
             "needs_you": needs,
             "has_pet": bool(x.get("has_pet")),
+            # Piece T4: the lead's priority band and its one-line reason (see page_priority above). The band
+            # only orders the list; nothing else reads it.
+            "priority": page_priority(cid),
             "events": events,
             "talk": talk,
             "chat": said,
@@ -372,7 +395,9 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
     by_state = {s: sum(l["state"] == s for l in leads) for s in OPEN_STATES}
     closed = {s: sum(l["state"] == s for l in leads) for s in CLOSED_STATES}
     open_leads = [l for l in leads if l["state"] in OPEN_STATES]
-    queue.sort(key=lambda q: (q["send"]["at_min"], q["id"]))
+    # Piece T4: drafts of ranked leads first, in the working order; inside that, oldest send time first.
+    place = lambda q: positions.get(int(q["lead_id"][1:]), len(positions) + 1)
+    queue.sort(key=lambda q: (place(q), q["send"]["at_min"], q["id"]))
     blocked = [l for l in leads if l["plan"] and l["plan"]["status"] == "blocked"]
     sim_changed = [l for l in leads if l["shown_state"] != l["state"]]
     statuses = {}
@@ -426,6 +451,11 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
         # that go straight to the user by status, and replies that wait. `held_by_status`: leads per rule.
         "needs_you": asks,
         "held_by_status": _count(b["reason"] for l in blocked for b in l["plan"]["blocked"] if b["guardrail"] == "status"),
+        # Piece T4: open leads per band and per matched rule, from real rows, and the rules as the shop's
+        # rules.yaml states them, each with what backs it (history or the owner's judgment). Counts only.
+        "priority": {"origin": ORIGIN_REAL, **priority.summarize(ranks),
+                     "rules": priority.rules_view(content.priority) if content else [],
+                     "excluded_labels": priority.EXCLUDED_LABELS, "band_labels": priority.BAND_LABELS},
         # Piece 8: what the Ask panel was asked to change. A proposal changes nothing; the user accepts or declines it.
         "proposals": proposals_view(proposals),
         # The shop's memory file (core/memory.py), newest first: the user's edits, rejection reasons and
@@ -505,7 +535,7 @@ def load_state(shop: Shop, rebuild_leads=True) -> tuple:
         from core import leads
         leads.monitor(shop, quiet=True)
     monitor = json.loads(leads_path(shop).read_text())
-    from core import content as shop_content, ledger, memory, planner, slots, tags as shop_tags
+    from core import content as shop_content, ledger, memory, planner, priority, slots, tags as shop_tags
     content = shop_content.load(shop)
     led = ledger.open_ledger(shop, monitor["as_of_utc"])
     con = sqlite3.connect(f"file:{shop.snapshot_path}?mode=ro", uri=True)
@@ -526,7 +556,8 @@ def load_state(shop: Shop, rebuild_leads=True) -> tuple:
                             tag_summary=tag_summary, talks={t["customer_id"]: t for t in led.talks()}, chats=chats,
                             groomers=groomers, tag_needs=shop_tags.needs_of(tag_list["tags"] if tag_list else []),
                             statuses=led.statuses(), status_labels=shop_tags.status_labels(shop),
-                            held=led.held(statuses=["held"]), proposals=led.proposals())
+                            held=led.held(statuses=["held"]), proposals=led.proposals(),
+                            ranks=priority.evaluate(monitor, led, content, plan, con))
     finally:
         con.close()
         led.close()

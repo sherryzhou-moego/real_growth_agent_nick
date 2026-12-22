@@ -50,6 +50,9 @@ def _specifics(row) -> str:
     return ", ".join([d.capitalize() for d in days] + ([part] if part in PARTS else []))
 
 
+times_words = _specifics      # piece T4: a tag row's days and part of the day in words, for the priority reason line
+
+
 def _care(status_rows, tag_rows, reviews, by_key) -> dict:
     row = ledger.status_in_force(status_rows)
     known = row is not None and not row["cleared_at"]

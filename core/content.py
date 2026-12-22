@@ -38,6 +38,7 @@ class Content:
     rules: dict                  # rules.yaml as written, for the pieces that read the rest of it
     tone: str = ""               # playbooks/new-lead.md: tone and wording guidance, for the model (piece 5)
     tag_list: object = None      # piece T3: tags.yaml as core.tags.load_list gives it (each tag's action and rule), or None
+    priority: object = None      # piece T4: the `priority:` section of rules.yaml as core.priority.parse gives it
 
     @property
     def step_ids(self):
@@ -82,7 +83,9 @@ def parse(playbook: dict, rules: dict, templates: dict) -> Content:
     lacking = [s.id for s in steps if not texts.get(s.id)]
     if lacking:
         raise ValueError(f"no template for step(s) {lacking}")
-    return Content(steps=tuple(steps), hours=hours, templates=dict(texts), rules=rules)
+    from core import priority                        # here, not at the top: core.priority imports the ledger
+    return Content(steps=tuple(steps), hours=hours, templates=dict(texts), rules=rules,
+                   priority=priority.parse(rules.get("priority")))
 
 
 def load(shop: Shop) -> Content:

@@ -40,12 +40,18 @@ def _add_leads(sub):
     p.add_argument("--signals", action="store_true", help="the history table: booking rates per signal over the leads that had "
                                                           "not booked after one hour. Code only; writes nothing")
 
+    p.add_argument("--priority", action="store_true", help="open leads per priority band and per matched rule, and the leads "
+                                                           "outside the ranking. Counts only; writes nothing")
+
     def run(args):
         from core import leads
         if args.signals:
             return leads.print_signals(load_shop(args.shop))
+        if args.priority and not (args.monitor or args.by_source):
+            from core import priority
+            return priority.print_bands(load_shop(args.shop))
         if not (args.monitor or args.by_source):
-            raise SystemExit("Run: python -m runtime leads --monitor   (or --monitor --by-source, or --signals)")
+            raise SystemExit("Run: python -m runtime leads --monitor   (or --monitor --by-source, --signals, --priority)")
         return leads.monitor(load_shop(args.shop), show_all=args.all, quiet=args.quiet, by_source=args.by_source)
 
     p.set_defaults(func=run)

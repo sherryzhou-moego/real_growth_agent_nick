@@ -148,7 +148,7 @@
 | 聊天历史 | 每个问题独立：模型看不到之前的问题。页面保留聊天直到刷新 | 把上一个问题和答案一起发过去 |
 | 问题里的名字 | 只认识任务内线索的名字。本身是常用词的名字（Will、May）只有首字母大写时才替换 | `_EVERYDAY`、`people_of` |
 | 线索卡片 | 每个问题最多 3 张，即问题提到的线索 | `MAX_CARDS` |
-| 先跟进谁 | 面板列出未结线索，并说明还没有排序 | 第 T4 块；之后 `list_open_leads` 返回档位和原因 |
+| 先跟进谁 | 从 T4 起（2026-12-22），`list_open_leads` 按处理顺序返回线索，每条带档位和理由；面板据此回答，不自己排序。还没有做过真实提问 | `handover/piece-t4-handover.md` |
 | 手动设置状态 | 没有做（`tag-change-plan.md` 第 11 节允许它往后放） | 在 `clear-status` 旁边加一个写接口 |
 | 日志里的结果 | 回答了的问题记为 `written`：账本的结果清单在已有的文件里是固定的 | |
 | 范围之外 | 固定的那句话，不管模型写了什么 | `OUT_OF_SCOPE` |
@@ -163,6 +163,6 @@
 
 ## 给后面几块
 
-- T4：在 `list_open_leads` 的每一行加上档位和原因，并把 `TASK` 里“There is no priority ranking of leads yet”那句去掉。
+- T4：已于 2026-12-22 完成。`list_open_leads` 每一行都有档位和理由，`TASK` 里“There is no priority ranking of leads yet”那句已换掉。
 - 第 9 块（回顾）：`get_drafts`、`get_simulated_results` 和 `get_memory` 已经给出了回顾需要的数量。
 - 新增工具：写一个返回文本的函数，加到 `TOOLS` 里，并加一个测试。日期保持用文字写。

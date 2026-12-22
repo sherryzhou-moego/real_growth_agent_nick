@@ -34,7 +34,7 @@ From this folder, with the virtual environment (`python3 -m venv .venv && .venv/
 ```
 .venv/bin/python -m runtime snapshot            # the hand-run pull into data/<shop>/snapshot.sqlite (about 25 minutes; --resume, --only a,b, --list)
 .venv/bin/python -m runtime check               # compare the snapshot with the data inventory (counts only)
-.venv/bin/python -m runtime leads --monitor     # lead funnel and open leads by state; writes data/<shop>/leads.json (--by-source: the channel table; leads --signals: booking rates per signal)
+.venv/bin/python -m runtime leads --monitor     # lead funnel and open leads by state; writes data/<shop>/leads.json (--by-source: the channel table; leads --signals: booking rates per signal; leads --priority: leads per band, writes nothing)
 .venv/bin/python -m runtime plan                # queue one draft per due lead and print counts; --dry-run writes nothing
 .venv/bin/python -m runtime write               # the model writes the waiting drafts (needs the key saved in the page); --dry-run calls nothing
 .venv/bin/python -m runtime tags                # lead tags, counts only. --propose: tag list from 200 threads; --approve; --run: tag the leads; --review: 30 to check (--dry-run calls nothing)
@@ -65,6 +65,7 @@ core/         code
   handling.py   a lead's status, complaint flag and tags with their rules, read from the ledger for the guardrails and the model calls; the user's answer to a "do not contact" tag
   ledger.py     state.sqlite: timed messages, the user's actions on them, events, suppression list, bookings, the conversation log, lead tags and each customer's status
   planner.py    `plan`: which lead is due which step
+  priority.py   a lead's priority band and reason line from the `priority:` rules of rules.yaml; orders the work and changes nothing else; never ranks a lead the guardrails hold back
   slots.py      `slots`: open slots computed from the snapshot, and the backtest
   bookings.py   book and cancel a local booking (simulated or typed, never real); runs the guardrails
   approval.py   approve, edit, reject, comment on a waiting draft; runs the guardrails again
@@ -99,6 +100,7 @@ data/<shop>/  real data, local only: snapshot.sqlite, state.sqlite, leads.json, 
 - **Model calls**: only `core/model.py` calls the API, and only through `send`, which runs the outgoing check. A new model call builds its request from `core/tools.py` (tokens and placeholders), loads its entries through `core/knowledge.py`, and logs with `Ledger.log_call`. Never read, print or log the API key; never make a live call in a test. Before a request carries real message text, ask `outgoing.real_messages_allowed(shop, call)` and scrub the text first; `use_message_text` in `shop.yaml` is the user's switch, do not change it.
 - **Conversations**: every incoming message, simulated or typed, goes through `conversation.customer_says`; nothing else writes a reply. A reply is stored only after `guardrails.check_quote` and the placeholder checks pass. `Ledger.reset_simulated` (`simulate --reset`) must never remove what the user did: their actions on drafts, real tags, the tag list, the feedback file, the model log.
 - **Status and tag rules**: what a status, the complaint flag or a tag's `rule` makes the agent do is enforced in `core/guardrails.py`, never by a prompt. A tag alone never suppresses a lead: only the user's confirmation in "Needs you" does. Every reply is stored through `conversation.store`, which checks the rule again.
+- **Ask panel**: `core/ask.py` only reads, logs its call and stores a proposal; it must call nothing that approves, sends, books, tags or writes a file (a test reads its source). Every figure in an answer must stand in the request; keep dates in words in a tool's text. Accepting a proposal records the answer and changes nothing else.
 - **Message codes** in the snapshot are inferred, not confirmed by engineering (`MESSAGE_CODES` in `core/leads.py`).
 
 ## Docs

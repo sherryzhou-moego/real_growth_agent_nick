@@ -63,6 +63,58 @@ booking:
   # the most booked first-visit service (services.yaml: first_visit, small dogs, groom).
   list_service: groom_s
 
+# Lead priority (added by piece T4; read by core/priority.py). Three bands: high, medium, low.
+# The band only orders the work: the list in the page, the drafts waiting for you, and the order in
+# which `plan` and `write` go through leads. It never changes a lead's steps, timing, drafts or guardrails.
+# No model gives a score: these fixed rules do. The first rule that fits decides, high before medium;
+# a lead no rule fits is low.
+#
+# Outside the ranking, and nothing here can change it (core/guardrails.py decides before any rule is
+# read): leads who opted out; a "do not contact" tag you have not answered yet; an angry customer or
+# an open complaint. Those go to "Needs you" and get no nudge.
+#
+# A rule: `id` (a name of your choice), `backed_by` (history or judgment), and one or more conditions
+# that must all hold:
+#   lead_age_days: N                 the lead record is at most N days old
+#   wrote_within_days: N             the customer wrote in the last N days
+#   tags: [...] + tag_within_days: N the lead carries one of these tags (keys of tags.yaml) and the
+#                                    message behind it is at most N days old
+#   pet_with_weight: true            a pet with a weight is on file
+#
+# DEFAULT: every number and tag below is the proposal of docs/tag-change-plan.md section 9.3, accepted
+# by the user on 2026-12-22. Only the rules marked `backed_by: history` are backed by this shop's
+# history (the lead-age rules and the pet-and-weight rule); the others are the owner's judgment, not
+# measured: too few leads wrote before booking to test them.
+priority:
+  high:
+    - id: new_lead                 # history: 20% of leads not booked after one hour book later
+      lead_age_days: 1
+      backed_by: history
+    - id: wrote_recently           # judgment; history too thin
+      wrote_within_days: 3
+      backed_by: judgment
+    - id: asked_recently           # judgment; to be measured (leads --signals)
+      tags: [asks_about_price, limited_times, states_services_wanted]
+      tag_within_days: 7
+      backed_by: judgment
+  medium:
+    - id: recent_lead              # history: 5% to 11%
+      lead_age_days: 7
+      backed_by: history
+    - id: pet_and_weight           # history: 29% with a weight on file against 16% without
+      pet_with_weight: true
+      lead_age_days: 30
+      backed_by: history
+    - id: wrote_this_month         # judgment
+      wrote_within_days: 30
+      backed_by: judgment
+  # Inside a band, in this order: status first, then value, then the newest signal first.
+  # These move a lead within its band, never across bands. DEFAULT, judgment.
+  within_band:
+    status_first: [satisfied]
+    status_last: [unhappy]
+    value_tags: [books_multiple_dogs, states_services_wanted]
+
 # DEFAULT: groomers may be named by first name; a request for one is honoured when that groomer
 # has an open slot, otherwise the next open slot is offered. First used by pieces 5 and 7a.
 groomers:

@@ -3094,6 +3094,7 @@
         ['Source', esc(l.source_label)],
         ...(l.abandon_label ? [['Left booking at', esc(l.abandon_label)]] : []),
         ['State', esc(l.shown_state_label) + (l.shown_state_origin === 'real' ? '' : ` · ${esc(l.shown_state_origin)}`)],
+        ...livePriInfo(l),      // piece T4
         ['Texting', esc(l.consent_label)],
         ['Email', l.email_allowed ? 'Allowed' : 'Not allowed, or no address'],
         ['Your team', l.staff_texts ? `${l.staff_texts} text${l.staff_texts === 1 ? '' : 's'}${l.hours_to_first_staff_text === null ? '' : ` · first one after ${l.hours_to_first_staff_text} hours`}` : 'No text yet'],
@@ -3108,6 +3109,43 @@
         // piece 7b: the conversation log follows the real history, one line per row.
         hist: [...l.events.map(e => ({ t: e.at_min, e: liveEntry(l, e) })), ...(l.chat || []).map(c => ({ t: c.at_min, e: liveChatEntry(l, c) }))] };
     });
+  }
+  // 03-live-agent (piece T4): lead priority (state.json: lead.priority and the top-level priority). Fixed rules in code set
+  // a band (high, medium, low) and one line of reason; the band only orders the list. A lead outside the ranking (a "do not
+  // contact" tag waiting for the user, angry, an open complaint) has no band: it is listed first, marked "Needs you".
+  // `shown` is the band with a simulated or typed conversation's rows, marked with its origin; the real one stays beside it.
+  const LIVE_BAND_TONE = { high: 'success', medium: 'amber', low: 'neutral' };
+  const livePriPlace = l => { const p = l && l.priority; return !p ? 9e6 : !p.ranked ? (p.needs_you ? -1 : 8e6) : p.position; };
+  function livePriChip(l) {
+    const p = l.priority;
+    if (!p) return '';
+    if (!p.ranked) return `<span class="tag st ${p.needs_you ? 'amber' : 'neutral'}">${p.needs_you ? 'Needs you' : 'Not ranked'}</span> ${esc(p.label)}`;
+    const one = (x, more) => `<span class="tag st ${LIVE_BAND_TONE[x.band] || 'neutral'}">${esc(x.band_label)}${more}</span> ${esc(x.reason)}`;
+    return p.shown ? `${one(p.shown, ` · ${esc(p.shown.origin)}`)} <span style="color:var(--n-400)">(real: ${esc(p.band_label)})</span>` : one(p, '');
+  }
+  const livePriLine = l => (l.priority ? `<span class="tnum" style="display:block;margin-top:3px;font-size:12px;line-height:17px;color:var(--n-700)">${livePriChip(l)}</span>` : '');
+  function livePriInfo(l) {
+    const p = l.priority;
+    if (!p) return [];
+    if (!p.ranked) return [['Priority', `Not ranked · ${esc(p.label)}`]];
+    const one = x => `${esc(x.band_label)} · ${esc(x.reason)}<br><span style="color:var(--n-400)">Rule: ${esc(x.backed_label)}. It only orders the list.</span>`;
+    return [['Priority', one(p) + (p.shown ? `<br>In the test now (${esc(p.shown.origin)}): ${one(p.shown)}` : '')]];
+  }
+  // The counts per band and the rules, under the task's numbers. Real rows only; no lead is named here.
+  function livePriorityHtml() {
+    const pr = LIVE.state && LIVE.state.priority;
+    if (!pr || !pr.rules || !pr.rules.length) return '';
+    const n = id => pr.rules.filter(r => r.id === id).map(() => pr.by_rule[id] || 0)[0];
+    const out = Object.entries(pr.excluded_by_reason || {}).map(([k, v]) => `${esc(pr.excluded_labels[k] || k)} ${v}`).join(' · ');
+    return `
+      <div class="tnum" style="margin-top:12px;padding:12px 14px;border-radius:14px;background:var(--n-0);border:1px solid var(--n-300)">
+        <div style="font-weight:600;color:var(--n-900)">Lead priority <span class="tag st neutral">Real data</span></div>
+        <div style="margin:4px 0 6px;font-size:13px">${['high', 'medium', 'low'].map(b => `<span class="tag st ${LIVE_BAND_TONE[b]}">${esc(pr.band_labels[b])}</span> ${pr.by_band[b] || 0}`).join(' &nbsp; ')} &nbsp; Outside the ranking ${pr.excluded}${out ? ` (${out})` : ''}</div>
+        <div style="font-size:12.5px;color:var(--n-700)">Fixed rules set the band, no model gives a score. The band only orders this list and the drafts waiting for you: it changes no step, timing, draft or guardrail. Only the lead-age rules and the pet-and-weight rule are backed by your shop’s history; the others are your judgment, not measured. Change them in rules.yaml, section priority.</div>
+        <details style="margin-top:6px;font-size:12.5px"><summary style="cursor:pointer;color:var(--n-700)">The rules (the first that fits decides)</summary>
+          ${pr.rules.map(r => `<div style="padding:3px 0"><span class="tag st ${LIVE_BAND_TONE[r.band]}">${esc(r.band_label)}</span> ${esc(r.text.charAt(0).toUpperCase() + r.text.slice(1))} · <b>${n(r.id)}</b> lead${n(r.id) === 1 ? '' : 's'} · <span style="color:var(--n-400)">${esc(r.backed_label)}</span></div>`).join('')}
+        </details>
+      </div>`;
   }
   // 03-live-agent (piece 6): the lead's tags in the drawer (state.json: lead.tags; null = not tagged yet). Each tag shows its
   // confidence and origin, and opens to the message behind it. The server has masked that text; esc() as everywhere.
@@ -5811,7 +5849,7 @@
     return d < 14 ? `in ${d} days` : `in ${Math.round(d / 7)} weeks`;
   }
 
-  const taskUi = key => state.taskUi[key] || (state.taskUi[key] = { tab: 'in', sort: 'latest', filter: null });
+  const taskUi = key => state.taskUi[key] || (state.taskUi[key] = { tab: 'in', sort: key === 'ap:lead:real' ? 'priority' : 'latest', filter: null });      // piece T4: the real leads open sorted by priority
 
   // The script's progress for one view. Created on first use, kept until the demo is reset.
   function getSim(view) {
@@ -5991,6 +6029,7 @@
     const latest = (a, b) => up(b) - up(a) || last(b) - last(a);
     const cmp = {
       latest,
+      priority: (a, b) => livePriPlace(a.live) - livePriPlace(b.live) || latest(a, b),      // piece T4: "Needs you" first, then high, medium, low
       name: (a, b) => a.owner.localeCompare(b.owner),
       step: (a, b) => (done ? s.people[a.id].done.label.localeCompare(s.people[b.id].done.label) : stepKey(a) - stepKey(b)) || latest(a, b),
       next: (a, b) => (done ? latest(a, b) : nextT(a) - nextT(b))
@@ -6029,7 +6068,7 @@
     const open = state.drawer && state.drawer.key === view.key && state.drawer.who === p.id;
     return `
       <button class="pp-row ${ps.done && s.leaving[p.id] !== 'hold' ? 'dim' : ''} ${ps.done && ps.done.tone === 'green' ? 'is-booked' : ''} ${open ? 'open' : ''}" data-person="${p.id}" data-task="${view.key}" type="button">
-        <span class="pp-who">${avatar(p)}<span class="pp-name">${whoHtml(p)}</span></span>
+        <span class="pp-who">${avatar(p)}<span class="pp-name">${whoHtml(p)}${p.live ? livePriLine(p.live) : ''}</span></span>
         <span class="pp-step">${stepPill(view, ps, p)}</span>
         <span class="pp-last tnum">${entry ? `<i class="dot ${entry.tone}"></i><span><span class="pp-time">${fmtPast(item.t, state.sim.now)}</span> · ${entry.what}${recMark(entry)}</span>`
           : `<i class="dot none"></i><span>${p.idle || view.data.idle}</span>`}</span>
@@ -6047,7 +6086,7 @@
 
     const { shown, more, waiting, at } = taskRows(view);
     const sortOpen = state.sortOpen === key;
-    const sorts = SORTS.map(x => (x[0] === 'step' ? ['step', 'Status'] : x));
+    const sorts = [...(view.data.live ? [['priority', 'Priority']] : []), ...SORTS.map(x => (x[0] === 'step' ? ['step', 'Status'] : x))];      // piece T4
     const sortLabel = sorts.find(x => x[0] === ui.sort)[1];
     const withN = withCount(view);
     // "With a person" is amber while one of them needs the owner, neutral when they are all with the team.
@@ -7481,7 +7520,7 @@
   const numOf = (view, p) => { if (p.live) return p.live.state; const q = queueOf(view), ps = getSim(view).people[p.id]; return ps.step === null ? null : q && ps.step === q.pool ? 'wait' : isAhead(view, p) ? (q ? 'wait' : null) : `s${lineAt(view.flow, ps.step)}`; };
   const numsHtml = (list, one) => `<div class="ln tnum"><div class="ln-now">${list.slice(0, -1).map(x => one(x, true)).join('')}</div>${one(list[list.length - 1])}</div>`;
   const numIn = (f, [, label, n, ico, sub], unit) => `<span class="ln-t">${icon(ico)}${label}</span><b class="${n ? '' : 'zero'}">${n}${unit && n ? `<em>${f.skip.unit[n === 1 ? 0 : 1]}</em>` : ''}</b><small>${sub}</small>`;
-  const renderNums = view => numsHtml(leadNums(view), (x, unit) => { const on = taskUi(view.key).num === x[0]; return `<button class="ln-b ${{ won: 'won', with: 'side' }[x[0]] || ''} ${on ? 'sel' : ''}" data-num="${x[0]}" data-task="${view.key}" type="button" aria-pressed="${on}" title="Show who">${numIn(view.flow, x, unit)}</button>`; }) + (view.data.live ? liveChannelsHtml() : '');      // 03-live-agent (piece T1): the channel table
+  const renderNums = view => numsHtml(leadNums(view), (x, unit) => { const on = taskUi(view.key).num === x[0]; return `<button class="ln-b ${{ won: 'won', with: 'side' }[x[0]] || ''} ${on ? 'sel' : ''}" data-num="${x[0]}" data-task="${view.key}" type="button" aria-pressed="${on}" title="Show who">${numIn(view.flow, x, unit)}</button>`; }) + (view.data.live ? livePriorityHtml() + liveChannelsHtml() : '');      // 03-live-agent (piece T1): the channel table; piece T4: the priority counts and rules
   // The whole plan in two sentences
   function leadLine(f = leadF()) {
     const b = baseOf(f), B = BLK[b], root = rootOf(f), o = root.o, by = o.first, r = nextStep(f, root, 'r'), more = silentLine(f).slice(1), pl = x => `${A_WAY[x.o.first]} ${afterSay(x)}`, when = firstWhen(f);

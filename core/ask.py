@@ -106,8 +106,13 @@ The user message holds the results of your read tools, already run by code, and 
   tags and the statuses are real rows from the shop's data. Bookings, conversations and their outcomes
   are simulated or typed: always say so, and never set one beside the shop's real numbers as a rate.
   Nothing was really sent, so there is no uplift to report: say that when asked what the follow-up earned.
-- There is no priority ranking of leads yet. When asked whom to follow up first, list the open leads with
-  their state and next step, and say that a ranking is not built. Do not rank them yourself.
+- Leads have a priority band (high, medium, low) set by fixed rules in code, with one line of reason each.
+  `list_open_leads` gives every lead's band and reason, in working order. When asked whom to follow up
+  first, answer from that order and give each lead's reason as written. Do not rank leads yourself and do
+  not change a band. The band only orders the work: it changes no step, timing or guardrail. Only the
+  lead-age rules and the pet-and-weight rule are backed by the shop's history; the others are the owner's
+  judgment: say so when asked how sure the ranking is. Leads outside the ranking (opted out, a "do not
+  contact" tag waiting for the owner, angry, an open complaint) are not ranked: they are the owner's.
 
 ## What you cannot do
 
@@ -296,7 +301,8 @@ def get_history_signals(d) -> str:
 
 
 def list_open_leads(d) -> str:
-    """The task's leads as tokens, each with source, age, state, consent, next step and what holds it."""
+    """The task's leads as tokens, in working order, each with its priority band and reason, source, age,
+    state, consent, next step and what holds it."""
     st, t = d["state"], d["state"]["task"]
     labels = t["state_labels"]
     g = st["guardrails"]
@@ -311,10 +317,36 @@ def list_open_leads(d) -> str:
         f"Leads a guardrail holds now: {g['blocked_leads']}. By reason: "
         + _counts({guardrails.REASON_LABELS.get(k, k): v for k, v in g["by_reason"].items()}),
         "Next step by status (the agent's plan; simulated): " + _counts(st["simulated"]["plan_by_status"]),
-        "",
-        "One line per lead: token | source | age | state (real) | consent | next step | what holds it | draft | notes",
     ]
-    for l in st["leads"]:
+    # Piece T4: the priority band and its reason, as code set them (core/priority.py). Real rows only.
+    pr = st.get("priority") or {}
+    if pr.get("rules"):
+        lines += [
+            "Priority of the open leads (real; fixed rules in code, no model score; the band only orders the work): "
+            + _counts({pr["band_labels"][k]: v for k, v in pr["by_band"].items()})
+            + f". Outside the ranking, the owner's: {pr['excluded']}"
+            + (" (" + _counts({pr["excluded_labels"].get(k, k): v for k, v in pr["excluded_by_reason"].items()}) + ")"
+               if pr["excluded"] else "") + ".",
+            "The rules, the first that fits decides: " + "; ".join(
+                f"{r['band_label']} when {r['text']} [{r['backed_label']}]" for r in pr["rules"]) + ".",
+        ]
+    lines += ["", "One line per lead, in working order (ranked leads first, then the rest): "
+                  "token | priority and its reason | source | age | state (real) | consent | next step | what holds it | draft | notes"]
+
+    def place(l):
+        p = l.get("priority") or {}
+        return (0, p["position"]) if p.get("ranked") else (1, 0)
+
+    def band(l):
+        p = l.get("priority")
+        if not p:
+            return "not ranked: closed"
+        if not p["ranked"]:
+            return "not ranked: " + p["label"]
+        s = p.get("shown")
+        return f"{p['band_label']}: {p['reason']}" + (f" (in the test now, {s['origin']}: {s['band_label']}: {s['reason']})" if s else "")
+
+    for l in sorted(st["leads"], key=place):
         p, bits = l.get("plan"), []
         if p:
             bits.append(f"next: {p['step_label']} by {p['channel']}, {p['status_label']}"
@@ -337,7 +369,7 @@ def list_open_leads(d) -> str:
         if l.get("talk"):
             notes.append("conversation: " + (l["talk"].get("outcome_label") or l["talk"]["status"])
                          + (" (simulated customer)" if l["talk"].get("simulated") else ""))
-        lines.append(" | ".join([d["tokens"][l["customer_id"]], l["source_label"], f"{l['age_days']} days",
+        lines.append(" | ".join([d["tokens"][l["customer_id"]], band(l), l["source_label"], f"{l['age_days']} days",
                                  l["state_label"], l["consent_label"] or "no consent on file"] + bits
                                 + ["; ".join(notes) or "-"]))
     return _words("\n".join(lines))

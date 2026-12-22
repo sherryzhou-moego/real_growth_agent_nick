@@ -632,6 +632,8 @@ def monitor(shop: Shop, show_all=False, quiet=False, by_source=False):
         _print_channels(data)
     elif not quiet:
         _print(data, show_all)
+        from core import priority      # here, not at the top: core.priority imports this module
+        priority.print_bands(shop, data)      # piece T4: leads per band and per rule, counts only
     print(f"\nWritten: {out}")
     return 0
 

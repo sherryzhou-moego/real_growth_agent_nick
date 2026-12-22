@@ -148,7 +148,7 @@ The real ledger has the same 16 timed messages (14 drafts, 2 approved), 2 action
 | Chat history | Each question stands alone: the model does not see the earlier questions. The page keeps the chat until a reload | Send the last question and answer along |
 | Names in a question | Only the task's leads are known by name. A name that is an everyday word (Will, May) is replaced only when written with a capital | `_EVERYDAY`, `people_of` |
 | Lead cards | At most 3 per question, the leads the question names | `MAX_CARDS` |
-| Whom to follow up first | The panel lists the open leads and says a ranking is not built | Piece T4; then `list_open_leads` returns the band and the reason |
+| Whom to follow up first | Since piece T4 (2026-12-22) `list_open_leads` returns the leads in working order, each with its band and reason; the panel answers from that and does not rank by itself. Not asked live yet | `handover/piece-t4-handover.md` |
 | Setting a status by hand | Not built (`tag-change-plan.md` section 11 lets it wait) | A write endpoint next to `clear-status` |
 | Log outcome | An answered question is logged as `written`: the ledger's outcome list is fixed in files that already exist | |
 | Out of scope | The fixed line, whatever the model wrote | `OUT_OF_SCOPE` |
@@ -163,6 +163,6 @@ The real ledger has the same 16 timed messages (14 drafts, 2 approved), 2 action
 
 ## For the next pieces
 
-- T4: add the band and the reason to each row of `list_open_leads`, and take the sentence "There is no priority ranking of leads yet" out of `TASK`.
+- T4: done on 2026-12-22. `list_open_leads` gives the band and the reason on each row, and the sentence "There is no priority ranking of leads yet" in `TASK` was replaced.
 - Piece 9 (review): `get_drafts`, `get_simulated_results` and `get_memory` already give the counts a review needs.
 - A new tool: write a function that returns text, add it to `TOOLS`, and add a test. Keep dates in words.

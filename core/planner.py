@@ -174,10 +174,14 @@ def run(shop: Shop, dry_run=False, quiet=False):
     content = load(shop)
     tz = ZoneInfo(shop.timezone)
     monitor = leads.build(shop)
+    from core import priority      # here, not at the top: core.priority's command calls this module
     with ledger.session(shop) as led:
         before = evaluate(monitor, led, content, tz)
+        # Piece T4: the band orders the work and nothing else. The decisions are the same objects.
+        before = priority.order(before, priority.for_shop(shop, monitor, led, content, before))
         done = {"queued": {}, "withdrawn": 0} if dry_run else apply(led, before, content)
         after = before if dry_run else evaluate(monitor, led, content, tz)
+        bands = priority.summarize(priority.for_shop(shop, monitor, led, content, after))
         s, b = summarize(after), summarize(before)
         counts = Counter(m["status"] for m in led.messages())
     if quiet:
@@ -204,6 +208,8 @@ def run(shop: Shop, dry_run=False, quiet=False):
     print(f"Open leads in the task with no message on file: {sum(cases.values())}  ({_line(cases)})")
     rest = {x: n for x, n in s["by_status"].items() if x in ("ended", "finished", "rejected")}
     print(f"No step: {sum(rest.values())}  ({_line(rest)})")
+    print(f"Worked in priority order (order only; real rows): {', '.join(f'{k} {v}' for k, v in bands['by_band'].items())}; outside the ranking {bands['excluded']}"
+          f"  (details: python -m runtime leads --priority)")
     print(f"\nLedger: {ledger.ledger_path(shop)}  messages by status: {_line(counts)}")
     if not dry_run:
         print("state.json rewritten.")

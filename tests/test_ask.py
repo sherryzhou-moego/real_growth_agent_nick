@@ -104,7 +104,7 @@ class Tools(Panel):
         self.assertIn(SIGNALS, texts["get_history_signals"])
         self.assertIn("Leads in the task: 4 (real). Open, still to be worked: 4.", texts["list_open_leads"])
         for token in ("L-0001", "L-0002", "L-0003", "L-0004"):
-            self.assertIn(token + " | intake form", texts["list_open_leads"])
+            self.assertRegex(texts["list_open_leads"], token + r" \| (High|Medium|Low): [^|]+ \| intake form")      # piece T4: the band and its reason
         self.assertIn("Timed messages in the queue: 4", texts["get_drafts"])
         self.assertIn("Waiting for the owner's approval: 4.", texts["get_drafts"])
         self.assertIn("Drafts waiting for the owner's approval: 4.", texts["get_needs_you"])

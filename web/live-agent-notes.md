@@ -215,6 +215,22 @@ Search `piece T3` in `web/index.html`.
 
 Not in the page: editing a tag's action or rule, a field for the edit text, the history of the user's answers to stop tags.
 
+## Piece T4 (December 22, 2026): lead priority in the list
+
+Search `piece T4` in `web/index.html`. The functions sit right after `livePeople`.
+
+| Part | Where and how |
+|---|---|
+| The data | `state.json` → per lead `priority`: `null` for a closed lead; `{ ranked: false, excluded, label, needs_you }` for an open lead outside the ranking; else `{ ranked: true, band, band_label, rule, backed_by, backed_label, reason, origin: "real", position, shown }`. `position` is the lead's place in the working order. `shown` is `null`, or the same fields computed with a simulated or typed conversation's rows, with that origin. Top-level `priority`: `ranked`, `excluded`, `by_band`, `by_rule`, `excluded_by_reason`, `rules` (each with `text` and `backed_label`), `band_labels`, `excluded_labels`. Real rows only. `queue` is in working order |
+| The sort | A new sort, "Priority", first in the Sort menu of the live list and its default (`taskUi`). `livePriPlace(l)` gives the place: a lead outside the ranking that needs the user first, then `position`, then the rest. The other sorts work as before |
+| The row | `livePriLine(l)` adds one line under the name in `renderPersonLine`: the band chip (High green, Medium amber, Low grey) and the reason; "Needs you" and why for a lead outside the ranking. With a conversation's band it shows that one with its origin and "(real: ...)" beside it |
+| The drawer | `livePriInfo(l)` adds the row "Priority" to the lead's facts: band, reason, what backs the rule, and "It only orders the list" |
+| The box | `livePriorityHtml()`, above the channel table (`renderNums`): counts per band, how many are outside the ranking and why, a sentence saying which rules are backed by history and which are the owner's judgment, and the rules themselves in a `details` element |
+
+Every string from `state.json` goes through `esc()`. The reason line is built by the server from ages and tag labels and masked there; it never holds message text.
+
+Not in the page: editing the rules (they are in `rules.yaml`), a filter per band, the band on the Dashboard's draft rows (the drafts are in working order, without a chip).
+
 ## Piece 8 (December 22, 2026): the Ask panel
 
 Search `piece 8` in `web/index.html` (6 marked places). The chat on the right, opened by the "Ask" button, is now the live Ask panel: the user asks as the shop's owner and the server answers (`../docs/handover/piece-8-handover.md`). The demo's scripted chat (`chatAsk`, `ASKS`, the rule talk, the set-up conversations) is still in the file and is never reached.

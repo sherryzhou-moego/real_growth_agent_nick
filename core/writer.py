@@ -373,7 +373,8 @@ def run(shop: Shop, dry_run=False, limit=None, client=None) -> int:
     try:
         led = ledger.open_ledger(shop, monitor["as_of_utc"])
         try:
-            ids = pending(led)[:limit]
+            from core import priority      # piece T4: the band orders the drafts; it adds and drops none
+            ids = priority.order_messages(monitor, led, content, tz, con, pending(led))[:limit]
             if dry_run:
                 would, refused, skipped, size = 0, {}, 0, 0
                 for mid in ids:
