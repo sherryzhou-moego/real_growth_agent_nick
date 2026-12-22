@@ -55,7 +55,7 @@ Claude API (Messages API) with the Python `anthropic` SDK and its tool runner, h
 | 5 Converse and book | Growth Agent and customer (simulator, or the user typing) | An approved message is delivered. The customer replies. The Growth Agent's replies go out on their own, with no approval, and are reviewed afterwards as a whole conversation. It offers open times, books, or hands off |
 | 6 Review | code for numbers, model for the write-up | Approval rate, the user's comments, guardrail hits, simulated outcomes by attitude. Proposed memory updates. The weekly report itself is decided after the Ask panel (piece 9) |
 
-Lead states: not contacted, contacted with no reply, replied but not booked, booked, opted out, handed off. Real states come from `real` rows only; the simulated state is kept beside it, not merged.
+Lead states: not contacted, contacted with no reply, replied but not booked, booked, declined, opted out, handed off. "Declined" is a lead who says they are not interested: the playbook ends, with no nudge and no day 7 or day 30 step, but the lead is not suppressed (decided 2026-12-22). Real states come from `real` rows only; the simulated state is kept beside it, not merged.
 
 Starting playbook, from the demo: first contact is a call, then a text if the call is not answered; no reply: text on day 7, email on day 30; replied then quiet: one text 2 days later. It ends on booking, opt-out, hand-off, or when the steps run out. A text the shop really sent counts as the first contact done. "Within 5 minutes" is recorded as a rule; it cannot be measured on a snapshot. Calls are simulated too (decided 2026-12-22): the Growth Agent writes what it says on the call as the timed message, which waits for approval like any other; the simulator either does not pick up (the text step follows) or answers, and the call continues as a written exchange marked `call`. No audio, no dialling.
 
@@ -80,6 +80,7 @@ No free SQL. Fixed queries with typed arguments; code adds the shop scope and th
 | `reply(token, text)` | a reply in a conversation, after the guardrail check | conversation |
 | `book_slot(token, staff, start, service_key)` | a simulated booking, if the slot is free. The service must be a key in `services.yaml`; length is that service's duration; a groom cannot be given to a bather | conversation |
 | `hand_off(token, reason)` | moves the lead to the hand-off list and ends the conversation | run, conversation |
+| `record_opt_out(token, reason)` | records an opt-out when the customer asks to stop in any words ("please stop texting me"), with the conversation's origin; ends the conversation and every later step | conversation |
 | `propose_memory(note)`, `propose_rule(change)` | a proposal the user accepts or not | all |
 
 Price rule: ask first, then quote (decided by the user 2026-12-22; it replaces "unknown service or size means hand off", which would have ended every conversation, since no lead record holds the service or, for most leads, the weight).
@@ -107,8 +108,8 @@ Catalog facts behind this (`services-research.md`): 12 active services and 16 ad
 
 | Guardrail | Rule |
 |---|---|
-| Consent only | A timed text needs marketing texts allowed; a timed email needs email allowed and an address. Each draft shows its consent tier: explicit, or flag only |
-| Opt-out honored | Suppression from the notification settings, the blocked flag and a scan of inbound texts for STOP words |
+| Consent only | A timed text needs marketing texts allowed; a timed email needs email allowed and an address. The first-step call follows the same consent and the same hours as a text; no permission means no call draft (decided 2026-12-22). Each draft shows its consent tier: explicit, or flag only. On the current snapshot the 45 worked leads split 24 explicit, 21 no permission, 0 flag only |
+| Opt-out honored | Suppression from the notification settings, the blocked flag, a code scan of inbound texts for STOP words, and `record_opt_out` for a request made in other words. After an opt-out nothing more is written for that lead, not even a confirmation; the page shows a system line "opt-out recorded" (decided 2026-12-22) |
 | One timed message per step | A lead never gets the same playbook step twice, nor more steps than the playbook has, nor a timed message outside the allowed hours |
 | Skip | Leads who are booked (any appointment, cancelled included), already customers, deleted, or share a phone with a client who has an appointment |
 | Conversation | Replies are not playbook steps. A reply to an incoming message is allowed at any hour unless the lead opted out. At 8 turns the lead is handed off. A complaint or "talk to a person" hands off at once. Typing as any lead is allowed and is treated as an incoming message |
@@ -168,13 +169,13 @@ Server endpoints: state; approve, edit, comment or reject a draft; send as custo
 growth-agent-runtime/
   CLAUDE.md, README.md, README.zh.md
   docs/            this plan, the plan review, the services research, the data inventory, hand-over notes
-  knowledge/       knowledge that is not about one shop; each entry serves a decision the agent makes
+  knowledge/       knowledge true for any shop; five entries: agent-standards, new-lead-follow-up, conversation-handling, consent-and-opt-out, grooming-basics. README.md says which model call loads which
   web/             the page: index.html, a local-only copy of the Nick demo
   runtime/         the single command line: snapshot, check, leads, slots, tags, simulate, serve
   core/            code
   tests/           unit tests; they never touch Redshift or the model
   shops/liberty-dog-spa/
-    shop.yaml      ids, timezone, hours, channels
+    shop.yaml      ids, timezone, hours, channels; to add: shop address, opt-out line, booking link
     rules.yaml     send hours, who to skip, price rule, when to hand off
     playbooks/new-lead.yaml   steps, timing, channels
     playbooks/new-lead.md     tone and wording guidance
@@ -184,7 +185,7 @@ growth-agent-runtime/
   data/liberty-dog-spa/
     snapshot.sqlite            real data; rebuilt whole by a pull; holds nothing else
     state.sqlite               ledger, conversation log, bookings, tags, proposals, run log
-    state.json                 what the page reads
+    leads.json, state.json     the lead monitor's output and what the page reads; rewritten by code after every change
     api-key                    the user's API key; owner-only file
 ```
 
@@ -194,15 +195,19 @@ growth-agent-runtime/
 
 Decided 2026-12-22: real lead data may go to the Claude API, pseudonymised. Leads are tokens (`L-0412`). Owner and pet names are placeholders filled in locally. Phones and emails never go.
 
-| Call | Lead facts (pet, breed, service, source, dates) | Simulated and typed messages | Real past messages, scrubbed | Other |
-|---|---|---|---|---|
-| Write a timed message | yes | yes | no | open slots, rules, memory |
-| Reply in a conversation | yes | yes | yes | open slots, the whole catalog, rules, tags |
-| Customer simulator | persona only | messages delivered to it | no | its attitude; the public part of the catalog (services, prices, what they include) |
-| Tagger | yes | yes | yes | the tag list |
-| Tag list from 200 threads | no | no | yes | |
-| Review write-up | counts only | no | no | the user's comments |
-| Ask panel | yes | yes | no | bookings, rules, memory |
+| Call | Lead facts (pet, breed, source, dates) | Simulated and typed messages | Real past messages, scrubbed | Other | Knowledge entries loaded |
+|---|---|---|---|---|---|
+| Write a timed message | yes | yes | no | open slots, rules, memory | `agent-standards`, `new-lead-follow-up`, `consent-and-opt-out` |
+| Reply in a conversation | yes | yes | yes | open slots, the whole catalog, rules, tags | `agent-standards`, `conversation-handling`, `consent-and-opt-out`, `grooming-basics` |
+| Customer simulator | persona only | messages delivered to it | no | its attitude; the public part of the catalog (services, prices, what they include) | none: it must not see the agent's rules |
+| Tagger | yes | yes | yes | the tag list | none: what a tag is and is never is in 1.9 and the tag list |
+| Tag list from 200 threads | no | no | yes | | none |
+| Review write-up | counts only | no | no | the user's comments | `agent-standards` |
+| Ask panel | yes | yes | no | bookings, rules, memory | `agent-standards`, `new-lead-follow-up`, `conversation-handling`, `consent-and-opt-out` |
+
+Knowledge entries live in `knowledge/` and are true for any shop; the loading table is kept in `knowledge/README.md` ("How entries reach the model") and this column copies it. Order in the system prompt: knowledge, then shop content. Shop content wins where the two differ, and the guardrails in 1.7 win over both.
+
+How much of an entry is loaded (recommended): the rules part only. Code drops the sections "Examples", "Changed from the sources" and "Sources" before sending. The five entries are about 6,100 words whole; the last two sections are provenance for people, not instructions, and the examples would pull wording toward a generic voice when the shop's own tone belongs in its playbook. The loaded part sits at the start of the system prompt, unchanged between calls, so prompt caching applies. If drafts come out flat, add the examples back for the two writing calls only.
 
 The service catalog is shop data, not customer data, so it can go to the model whole; the simulator gets only what a customer could read on the shop's menu.
 
@@ -215,7 +220,7 @@ The scrub removes phones, emails and names found in the snapshot. Free text can 
 | Lead records exist only from 2026-07-17 | The funnel and baseline start there |
 | `customer_type = 'LEAD'` holds only unconverted leads | A lead is defined by how the record was created, not by its type now |
 | "Booked" reconciles with the demo | Confirmed by re-runs on 2026-12-22 (snapshot as of 17:43 UTC): for leads created 2026-10-19 to 2026-12-13, `leads --monitor` prints 224 leads, 127 booked, 97 not booked, identical to the demo's December 14 figures. Whole funnel since 2026-07-17: 581 leads, 346 booked, 235 not. "Booked" means any real appointment, cancelled included, with merged records followed; a plain `customer_id` join finds only 66, so merged records matter. One caveat: the run counts appointments as of the snapshot, not cut at December 14, so the exact match is partly luck of timing |
-| Consent is thin, and one consent filter returned nothing | Two tiers, shown on each draft. Piece 3a confirms the consent counts before the guardrail is relied on |
+| Consent is thin, and one consent filter returned nothing | Two tiers, shown on each draft. On the current snapshot: 24 of the 45 worked leads have explicit consent, 21 have none, none is flag only. Piece 3a confirms these counts before the guardrail is relied on |
 | Opt-out storage is unknown; the unsubscribe table has no lead rows | Local suppression as in 1.7. Blocks any future real sending, not this test |
 | Intake forms carry no `customer_id` | Linked to a lead by create time; unlinked forms are counted only |
 | The wanted service is on no lead record; weight is missing for most open leads | Of 232 open leads, a pet is on file for 144 and a weight for 98; intake forms hold only the pet's name and breed. The service and weight are learned in the conversation (ask first, then quote) |
@@ -223,6 +228,21 @@ The scrub removes phones, emails and names found in the snapshot. Free text can 
 | Open slots are not stored | Computed: staff availability minus booked services minus blocks, inside shop hours. `staff_availability_day_hour.day_id` matches ids in two tables, so `day_type` must be confirmed. Backtest pass mark: 95% of booked services start inside computed availability. If it fails, booking still works and every slot and booking shows "slot unverified" |
 | Message code meanings are inferred | Kept in one mapping file as assumptions |
 | No real sending, so no uplift | Never reported as a number |
+
+### Shop content still missing
+
+Only the user or Nick can supply these. Until then the build uses the default, marked as a default in the file, so it is easy to find and replace. The user accepted these defaults for this test on 2026-12-22.
+
+| Content | Belongs in | First needed by | Default until supplied |
+|---|---|---|---|
+| The playbook: steps, timing, channels | `playbooks/new-lead.yaml` | 3a | The demo's sequence (1.3) |
+| Allowed hours for timed messages and calls | `rules.yaml` | 3a | 9:00 to 19:00 shop time, as in the demo ("after 7 PM, at 9 the next morning") |
+| Booking link, opt-out line, shop address | `shop.yaml` | 5 (the email step needs the address) | A `{booking_link}` placeholder shown as "Booking link", as in the demo; "Reply STOP to opt out."; the address from the snapshot's business record |
+| Tone: formal or casual, emoji, greeting, length | `playbooks/new-lead.md` | 5 | Plain and friendly, no emoji, at most two short sentences plus the link, like the demo's sample text |
+| Sign-off and the answer to "am I talking to a person?" | `playbooks/new-lead.md` | 5 | "the AI assistant at {shop}", as the demo signs. Asked directly, it says it is the shop's AI assistant and offers a person, which is a hand-off |
+| May groomers be named, and a request for one honoured | `rules.yaml` | 5 for drafts, 7a for requests | First names may be used; a request is honoured when that groomer has an open slot, otherwise the next open slot is offered |
+| What a customer is told at hand-off: who follows up, how fast, a number | `rules.yaml` | 7a | "I'll pass this to the team at {shop} and they'll get back to you." No time promised, no number given |
+| Policy answers the catalog lacks (vaccination, deposit, cancellation, matting cost) | `rules.yaml` or a shop FAQ file | 7a | Hand off (decided 2026-12-22) |
 
 ## 4. Build sequence
 
@@ -232,13 +252,13 @@ Each piece is one child session under 400k tokens and ends in something that run
 |---|---|---|---|
 | 1 | Data layer and lead monitor. **Built**; snapshot complete and the 224 / 127 / 97 check passes (2026-12-22). Still owed: its docs brought in line with this plan | no | `leads --monitor` prints the funnel from the snapshot; the demo check matches |
 | 2a | Page shell. **Built** and checked by the main session on 2026-12-22: copied from `01-main`, shows only the new-lead task, hides the screens listed in 1.10, opens in the ready state. Everything is hidden, nothing deleted. Lives in `growth-agent-runtime/web/` | no | The page opens ready with only the new-lead task and its drawer working on the demo's own data; `01-main` is unchanged |
-| 2b | Server and data: `serve`, `state.json`, polling; real leads and numbers in the page | no | `serve` shows today's real leads, states and counts; the as-of date is visible |
-| 3a | Rules and ledger: playbook and rules files, lead states from the ledger, all guardrails, suppression list, approval queue | no | Unit tests pass for each guardrail; fixed-template timed messages are queued for the leads that are due; consent counts confirmed |
-| 3b | Approval in the page: approve, edit, comment, reject; comments into memory | no | A draft can be approved, edited, commented on and rejected in the page; each action lands in the ledger and memory |
+| 2b | Server and data. **Built** and checked by the main session on 2026-12-22: `python -m runtime serve` (127.0.0.1 only, GET only, other Host names refused) writes `state.json`; the page polls it and shows the 45 worked leads with their real states, counts and the as-of date; 32 tests pass. The page shows owner first name and pet name only; message text is shown with phones and emails masked. Still owed: README, CLAUDE.md and `web/live-agent-notes` updates | no | `serve` shows today's real leads, states and counts; the as-of date is visible |
+| 3a | Rules and ledger: playbook and rules files (with the defaults from section 3 and the new `shop.yaml` fields), lead states from the ledger, all guardrails, the "declined" state, suppression list, approval queue. From the 2b hand-over: add the planned step, the queued message and the approval queue to `state.json` and call `write_state` after every ledger change; keep `origin` on every row and the funnel real-only; the page lists only the three open states today, so add the others once the ledger can produce them | no | Unit tests pass for each guardrail; fixed-template timed messages are queued for the leads that are due and show as "Planned" in the page; consent counts confirmed |
+| 3b | Approval in the page: approve, edit, comment, reject; comments into memory. These are the server's first write endpoints: same Host check as the read side, 127.0.0.1 only | no | A draft can be approved, edited, commented on and rejected in the page; each action lands in the ledger and memory |
 | 4 | Slots and bookings: compute open slots, backtest, bookings table, the Schedule status page | no | `slots --days 14` lists open times and prints the backtest; a test booking shows on the Schedule page; the same slot cannot be booked twice |
-| 5 | Model writes timed messages: API key setting in the page, API client, pseudonymising, outgoing check, tools, rewrite on a comment | yes | The user saves a key in the page and the test call passes; each due lead gets a written draft; a comment produces a new draft; a log shows exactly what went to the model; the outgoing check has tests |
+| 5 | Model writes timed messages: API key setting in the page, API client, pseudonymising, outgoing check, tools, knowledge entries loaded as in section 2, rewrite on a comment | yes | The user saves a key in the page and the test call passes; each due lead gets a written draft; a comment produces a new draft; a log shows exactly what went to the model; the outgoing check has tests |
 | 6 | Tags: tag list from 200 threads, tagging of leads, tags in the drawer | yes | `tags --propose` writes a list for the user; `tags --run` tags leads only; the user has reviewed 30 |
-| 7a | Conversations in the command line: simulator, personas, per-lead clock, `reply`, `book_slot`, `hand_off`, the intake questions and `get_service_prices` from `services.yaml`, live tags, Monitor reading the log, `--auto-approve`, `--reset` | yes | `simulate --auto-approve` runs the 20 to an end; states, bookings and tags change after each message; a STOP and a complaint take the right path; `--reset` restores the start |
+| 7a | Conversations in the command line: simulator, personas, per-lead clock, `reply`, `book_slot`, `hand_off`, `record_opt_out`, the knowledge entries for replies, the intake questions and `get_service_prices` from `services.yaml`, live tags, Monitor reading the log, `--auto-approve`, `--reset` | yes | `simulate --auto-approve` runs the 20 to an end; states, bookings and tags change after each message; a STOP and a complaint take the right path; `--reset` restores the start |
 | 7b | Conversations in the page: Overview and Chat tabs, bubbles with origin, the message box, simulator pause and hand-back, timeline as summary | yes | The user reads a whole conversation as a chat, types as the customer and gets a reply, reaches a booking that shows on the Schedule page |
 | 8 | Ask panel for the owner | yes | The user asks owner questions and gets answers from the data; a rule change is saved as a proposal; each topic tried once |
 | 9 | Review and report, if wanted | yes | Decided when piece 8 is done |
@@ -269,18 +289,19 @@ Decided by the user (2026-12-22):
 | A cancelled appointment counts as booked for the new-lead workflow; cancellations belong to a separate, later workflow |
 | Price: ask first, then quote. The agent asks the dog's weight and groom or bath, then quotes the catalog price as "from $X"; it hands off only when the customer cannot say or asks something the catalog cannot answer |
 | All project files live in `growth-agent-runtime/`: the plan and research in `docs/`, the page in `web/` |
+| Add-ons: the agent answers when asked, or makes one fitting suggestion (de-shed for a heavy shedder's bath). No upselling before the first visit is booked |
+| Policy questions the catalog cannot answer (vaccination, deposit and cancellation, puppies, matting cost): hand off, until the user supplies the shop's real policy |
+| Nails-only leads: send the booking link and count the lead as handled, since the shop requires nail trims to be booked online |
+| Two or more dogs: booked in one conversation, one service per dog, back to back with the same groomer when a slot allows; otherwise hand off |
+| "Not interested" ends the follow-up: no later step is sent. The lead's state is "declined", separate from "opted out" |
+| After an opt-out the agent sends nothing; the page shows a system line "opt-out recorded" |
+| The first-step call follows the same consent and hours as a text; no permission means no call draft |
+| The shop content defaults in section 3 are used for this test and replaced whenever the user or Nick supplies the real answer |
 | "Every customer type" for the 20: 8 attitudes twice each, every starting state and both sources at least once; no invented leads |
 | The agent may read a lead's real past messages (scrubbed) when replying and tagging; nowhere else |
 | The Memory page stays; whether to build a weekly report is decided after the Ask panel |
 | After a new pull the simulated conversations are archived and the simulation starts clean |
 
-Open:
-
-| # | Question | Recommendation |
-|---|---|---|
-| 1 | May the Growth Agent suggest add-ons (for example Liberty Deluxe, de-shed) in the first conversation, or only answer when asked? | Only when asked, or one suggestion that fits (de-shed for a heavy shedder's bath). No upselling before the first visit is booked |
-| 2 | The policy questions the catalog cannot answer (vaccination, deposit and cancellation, puppies, matting cost): hand off every time, or will the user write the shop's answers into `knowledge/` or `rules.yaml`? | Hand off for now; add an answer only when the user supplies the shop's real policy |
-| 3 | A lead who wants only nails: the shop's website says nail trims must be booked online. Book it in the conversation or send the booking link? | Send the booking link and count it as handled |
-| 4 | Two or more dogs (12% of appointments): book both in one conversation? | Yes, one service per dog, back to back with the same groomer when a slot allows; otherwise hand off |
+No open questions. The user accepted the recommendations on the four follow-up questions on 2026-12-22; they are in the list above.
 
 For engineering, not blocking: where STOP replies are stored; the meaning of message and booking codes; which schedule tables online booking reads.
