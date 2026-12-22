@@ -20,6 +20,7 @@
 | `docs/services-research.md` | 需要 Liberty Dog Spa 的服务、价格和新客户首次预约内容背后的依据时读，或在修改 `growth-agent-runtime/shops/liberty-dog-spa/services.yaml` 之前读。 |
 | `docs/nick-data-inventory.md` | 需要知道这家店的数据在 Redshift 的哪些表和列里、应该有多少行、哪些还没和工程师确认时读，例如在新增一条快照查询或看 `check` 结果之前。 |
 | `docs/feature-list.md` | 只给用户看。AI 会话不得读取：它不是任何任务的上下文，它的中文页面 `docs/feature-list.zh.html` 也一样。 |
+| `docs/tag-change-plan.md` | 当你要排期或实施让 lead 标签能被 agent 用上的改动（标签备注、每个客户一个状态、邮件清理、没有消息的 lead、渠道表、每个标签对应的动作、lead 优先级），或想知道其中某项改动的原因时，读这份文档。 |
 | **`docs/handover/`：搭建会话留下的交接说明** | |
 | `docs/handover/main-session-handover.md` | 在以下情况阅读本文件：你接手做这个项目的主会话时。这里写了搭建进行到哪、用户希望怎么安排工作、还有哪些事没定。 |
 | `docs/handover/piece-1-handover.md` | 要改快照、`check` 或线索监控（第 1 块）时读，或需要第 1 块发现的数据陷阱时读：同意相关的列、消息代码、不能依赖的表。 |

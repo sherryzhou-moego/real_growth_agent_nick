@@ -18,6 +18,7 @@ When you add a document: open it with one "Read this when ..." sentence under th
 | `docs/services-research.md` | Read this when you need the evidence behind Liberty Dog Spa's services, prices and what first-time customers book, or before you change `growth-agent-runtime/shops/liberty-dog-spa/services.yaml`. |
 | `docs/nick-data-inventory.md` | Read this when you need to know which Redshift tables and columns hold the shop's data, how many rows to expect, or what is still unconfirmed with engineering, for example before you add a snapshot query or read a `check` result. |
 | `docs/feature-list.md` | For the user only. AI sessions must not read it: it is not context for any task, and neither is its Chinese page `docs/feature-list.zh.html`. |
+| `docs/tag-change-plan.md` | Read this when you schedule or build the changes that make lead tags usable by the agent (a note on a tag, one status per customer, email cleaning, leads with no messages, the channel table, an action per tag, lead priority), or need the reason behind one of them. |
 | **`docs/handover/`: notes the build sessions left** | |
 | `docs/handover/main-session-handover.md` | Read this when you take over as the main session for this project: where the build stands, how the user wants the work run, and what is still open. |
 | `docs/handover/piece-1-handover.md` | Read this when you work on the snapshot, `check` or the lead monitor (piece 1), or need the data traps piece 1 found: consent columns, message codes, tables not to rely on. |
