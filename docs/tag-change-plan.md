@@ -2,7 +2,7 @@
 
 Read this when you schedule or build the changes that make lead tags usable by the agent (a note on a tag, one status per customer, email cleaning, leads with no messages, the channel table, an action per tag, lead priority), or need the reason behind one of them.
 
-Written 2026-12-22 from the user's review of the tag list. It is a plan, not built. Nothing here changes a hard constraint: nobody real is contacted, nothing is written to MoeGo, real and simulated rows never mix, guardrails are code, phones and emails never go to the model. Counts only; all counts are from the local snapshot (581 leads, 346 booked). Chinese twin: `tag-change-plan.zh.md` (for the user only).
+Written 2026-12-22 from the user's review of the tag list. Piece T1 is built (2026-12-22); the rest is a plan, not built. Nothing here changes a hard constraint: nobody real is contacted, nothing is written to MoeGo, real and simulated rows never mix, guardrails are code, phones and emails never go to the model. Counts only; all counts are from the local snapshot (581 leads, 346 booked). Chinese twin: `tag-change-plan.zh.md` (for the user only).
 
 ## 1. Summary
 
@@ -15,14 +15,14 @@ The user's five points and the two earlier remarks make six changes (the note on
 | C | Clean email text before tagging: no web code, no quoted old email | Tags come from what the customer wrote; long emails are no longer cut in the middle of the web code | Small |
 | E | Leads with no usable messages: the first message is built from what the record does hold | An honest first message for the leads that have nothing to tag | Medium |
 | F | Channel success table, computed by code | Leads and bookings per source, all leads, no model | Small |
-| G | Every tag has an action, or is dropped | 23 tags become 5 statuses (moved to B) and about 10 tags that each change what the agent does | Medium |
+| G | Every tag that can have an action gets one. No tag is dropped or merged for now (the user's decision, 2026-12-22) | Of the 23 entries, the 5 statuses move to B and all 18 tags stay: 15 change what the agent does, 3 stay as a description only, shown and not used | Medium |
 | H | Lead priority: three bands (high, medium, low) from fixed rules, one line of reason per lead, checked against history | The user sees whom to follow up first and why, and can change the rules. Angry, complaining and "do not message" leads are handled outside the ranking | Medium, in two parts |
 
 Recommended order, after piece 7b is committed:
 
 | Build piece | Holds | Why together | Model calls changed |
 |---|---|---|---|
-| T1 | C, F and the history table of H | All are code only, small, and touch no rule. C must be in place before the leads are tagged again. The history table is the same kind of work as F: booking rates per group | none (C only changes the text that goes in) |
+| T1 (**built** 2026-12-22, see `handover/piece-t1-handover.md`) | C, F and the history table of H | All are code only, small, and touch no rule. C must be in place before the leads are tagged again. The history table is the same kind of work as F: booking rates per group | none (C only changes the text that goes in) |
 | T2 | A, B (the data half) and the new `tags.yaml` format of G | One change to the tagger's answer, one ledger change, one re-run of `tags --run` | tagger |
 | T3 | B (the rules half), G (the actions), E | Everything that makes the agent behave differently: guardrails, planner, the writer and the reply call | write a timed message, reply |
 | T4 | H (the bands, the reason line, the sorted list in the page) | Its own piece. It needs the status and the exclusions of T3 and the tag specifics of T2, and it changes no model call | none |
@@ -109,10 +109,11 @@ The model is still told the status, so its wording fits. But none of the four ru
 
 | Question | Recommended default |
 |---|---|
-| Is "complaint" a sixth status, or a flag beside the status? | A flag, as above. The user's rule then reads: angry, or any open complaint, goes to you |
+| Is "complaint" a sixth status, or a flag beside the status? | **Answered 2026-12-22: as recommended.** A flag, as above. The user's rule then reads: angry, or any open complaint, goes to you |
 | "Confused": any rule? | No code rule. The model is told to explain plainly; if it cannot answer, the existing hand-off topics apply |
-| Does an old status wear off? A customer was unhappy four months ago and wrote nothing since | No. It stays until a new message changes it, and the page shows its date. The user can clear it by hand in the page |
+| Does an old status wear off? A customer was unhappy four months ago and wrote nothing since | **Answered 2026-12-22: as recommended.** No. It stays until a new message changes it, and the page shows its date. The user can clear it by hand in the page |
 | May the user set or correct a status by hand? | Yes, in the lead drawer. It is stored with origin `typed` and wins until the next customer message |
+| For an unhappy customer, do replies inside a conversation wait for approval too? | **Answered 2026-12-22: yes** ("要"). Timed messages and replies both wait for the user, as the rule table above describes |
 | For an unhappy lead, is the first contact also held? | Not needed: an unhappy customer has already written, so only nudge steps can be due |
 | What does a customer hear when handed off for anger? | The shop's hand-off line, unchanged. Wording is the user's, in `rules.yaml` |
 
@@ -243,12 +244,14 @@ A second, smaller table splits by web source (the shop's own site, search, direc
 
 **Today.** A tag has a key, a label and a description. The reply call sees labels; the writer sees nothing.
 
-**What changes.** Each tag in `tags.yaml` gets two more fields. `action` is one sentence for the model: what to do when a lead has this tag. It is content, the user's to edit. `rule` is optional and is one of a few fixed names that code enforces; the user picks from the list and cannot invent one. `tags --approve` refuses a list where a tag has no `action`.
+**What changes.** Each tag in `tags.yaml` gets two more fields. `action` is one sentence for the model: what to do when a lead has this tag. It is content, the user's to edit. `rule` is optional and is one of a few fixed names that code enforces; the user picks from the list and cannot invent one. A tag may have no `action`: it is then a description only, shown in the page and given to no model call as an instruction. `tags` prints how many tags have no action, so the user can see them; `tags --approve` does not refuse them.
+
+**Decided by the user, 2026-12-22: "这些标签都先留着" (keep all these tags for now).** The user was shown the 23 entries of `tags.yaml`. So no tag is dropped or merged in this change. All 18 tags that are not statuses stay as they are, each under its own key. Dropping or merging a tag remains something the user can do later by editing `tags.yaml`.
 
 | `rule` | What code does |
 |---|---|
 | `hand_off` | The lead goes to the user; no reply and no timed message (the same path as an open complaint in B) |
-| `suppress` | At high confidence: the lead joins the local suppression list, like a STOP word. Otherwise: held for the user to confirm |
+| `confirm_stop` | The tag alone never puts a lead on the suppression list, whatever its confidence (the user's decision, 2026-12-22). The lead becomes an item in the page's "Needs you" area, with the tag and the message behind it, and the user confirms by hand. Confirmed: the lead joins the local suppression list as the user's action. Not a stop request: the tag is removed from that lead and the hold ends. Until the user answers, the lead's timed messages are held: no new draft is queued and a draft that already waits is withdrawn from the approval queue with the reason shown. That hold is the main session's reading, chosen as the safe default; the user did not state it |
 | `no_nudge` | Playbook steps of kind `nudge` are blocked |
 | `prefer_slots` | Open slots that match the tag's days and part of day are listed first and marked |
 
@@ -256,9 +259,9 @@ Proposal for the 23 tags now in `tags.yaml`, for the user to edit:
 
 | Tag | Needs | Proposed action | Rule |
 |---|---|---|---|
-| Status: satisfied, neutral, confused, unhappy, angry (5) | | Moved out of the tag list to statuses (section 4) | see B |
-| Complained before | | Becomes the "open complaint" flag of B: straight to the user | `hand_off` |
-| Asked not to contact | | Send nothing more | `suppress` |
+| Status: satisfied, neutral, confused, unhappy, angry (5) | | Kept, and moved from the tag section to the statuses of change B (section 4). This is the main session's reading of the user's earlier words "状态要单独处理" (handle the status separately), not something the user said about these five entries; the user can overrule it | see B |
+| Complained before | | Stays a tag. A lead that has it is treated as having an open complaint (change B): straight to the user | `hand_off` |
+| Asked not to contact | | Send nothing until the user has confirmed; then the lead is suppressed or released | `confirm_stop` |
 | Not booking now | | No nudges. One check-in at the last step only | `no_nudge` |
 | Limited times | times | Offer only times that fit; if none in 14 days, say so and offer the nearest | `prefer_slots` |
 | Open to short notice | | Offer the earliest open times first, today and tomorrow included | |
@@ -267,26 +270,31 @@ Proposal for the 23 tags now in `tags.yaml`, for the user to edit:
 | Special requests | note | Acknowledge the request, put it in the booking note; if the catalog cannot answer it, hand off (the existing rule) | |
 | Asks for one groomer | | Offer that groomer's open times first; if there are none, say so and offer the next (the existing `rules.yaml` default) | |
 | Books multiple dogs | | Ask about each dog. Say early that a person at the shop confirms multi-dog visits and prices, then hand off | |
-| Books by text, Books by phone, Prefers booking online, Open to phone calls (4) | | **Merge into one tag, "Preferred way to book"**, with a note: text, phone or online. Online: send the booking link instead of proposing times. Phone: the hand-off brief asks the shop to call | |
-| Replies fast | | No action: drop | |
-| Praises the service | | No action for a new lead: drop | |
-| Praises a groomer | | Drop, or merge into "Asks for one groomer" | |
-| Cancels or reschedules | | No action for a lead who has not booked yet: drop | |
+| Books by text | | Keep the conversation in text; propose times in the message | |
+| Books by phone | | The hand-off brief asks the shop to call. No call is drafted without consent | |
+| Prefers booking online | | Send the booking link instead of proposing times | |
+| Open to phone calls | | When a question cannot be settled in text, offer a call from the shop and hand off | |
+| Praises a groomer | | Offer that groomer's open times first, as for "Asks for one groomer" | |
+| Replies fast | | No action. Description only: shown, not used | |
+| Praises the service | | No action for a new lead. Description only: shown, not used | |
+| Cancels or reschedules | | No action for a lead who has not booked yet. Description only: shown, not used | |
 
-Result: 5 statuses, 1 complaint flag and 10 tags, 3 of them with a code rule.
+Result: 5 statuses and all 18 tags kept. 15 tags have an action, 4 of those with a code rule ("Complained before", "Asked not to contact", "Not booking now", "Limited times"); 3 tags are a description only.
 
 **Where the actions go.** The reply call gets, per tag the lead has: label, specifics, action. The writer gets the same, which is new (section 10). Tags and actions never override a guardrail: a "prefers phone" tag does not allow a call without consent, and a price in a timed message must pass the same price check as a reply (`check_quote`, to be run on timed messages too; today it runs on replies only).
 
-**Constraints touched.** `suppress` adds a new way onto the suppression list, decided by a model's reading of a message. That is why it is limited to high confidence and otherwise waits for the user. Being suppressed wrongly costs one missed follow-up; the opposite mistake is messaging someone who asked to stop. Plan 1.3 says a timed message does not name a service; "asks about price" changes that for leads where the service is known, and 1.3 must say so.
+**Constraints touched.** No new way onto the suppression list is decided by a model: `confirm_stop` only holds the lead and asks the user, and the user's confirmation is what suppresses. The existing guardrail is unchanged: a real STOP word found by code (`guardrails.is_stop_message`) and the blocked flag still suppress at once, with no confirmation, and in a simulated or typed conversation the reply call's `record_opt_out` action works as today. Plan 1.3 says a timed message does not name a service; "asks about price" changes that for leads where the service is known, and 1.3 must say so.
 
-**How it is checked.** Tests: one per rule; `--approve` refuses a tag with no action; a timed message with an amount that is not a catalog price is blocked. For the user: `tags` prints leads per tag and per rule; `plan --dry-run` prints how many leads each rule held or suppressed.
+**How it is checked.** Tests: one per rule; a lead with the "asked not to contact" tag at any confidence is not on the suppression list until the user confirms, and gets no draft meanwhile; a STOP word still suppresses at once; a tag with no action is shown and reaches no model call as an instruction; a timed message with an amount that is not a catalog price is blocked. For the user: `tags` prints leads per tag and per rule; `plan --dry-run` prints how many leads each rule held or suppressed.
 
 **Open questions.**
 
 | Question | Recommended default |
 |---|---|
-| The drop and merge proposals above | As in the table. The user edits `tags.yaml`; this is theirs to decide |
-| May a tag alone suppress a lead? | Only at high confidence; medium and low wait for the user's confirmation in the page |
+| Which tags stay | **Answered 2026-12-22: all stay** ("这些标签都先留着"). The user may still drop or merge one later in `tags.yaml` |
+| The actions proposed in the table, and the three tags left with none | As in the table. The user edits the `action` lines in `tags.yaml` |
+| May a tag alone suppress a lead? | **Answered 2026-12-22, differently from the recommendation: no.** It becomes a "Needs you" item and the user confirms by hand ("变成needs you手动确认"). See the `confirm_stop` rule above |
+| May a timed message state a price for a lead who asked about price? | **Answered 2026-12-22: as recommended.** A catalog price only, when weight and service are known |
 | "Asks about price" when weight or service is unknown | Ask the weight in the follow-up; give no number. A range across all services would read as a quote |
 
 ## 9. Change H: lead priority
@@ -382,7 +390,8 @@ Out of the ranking, decided before any band:
 
 | Case | Where the lead goes | Enforced by |
 |---|---|---|
-| Opted out, or the tag "asked not to contact" with the `suppress` rule | Not listed for follow-up at all | The suppression list and `guardrails.check_lead`, as today; the `suppress` rule of change G adds the tag |
+| Opted out: a STOP word, the blocked flag, or a stop request the user confirmed | Not listed for follow-up at all | The suppression list and `guardrails.check_lead`, as today |
+| The tag "asked not to contact", not yet confirmed by the user | "Needs you", with the angry and complaining leads. No draft while it waits. Confirmed: out. Released: ranked like any other lead | The `confirm_stop` rule of change G, checked before ranking |
 | Status angry, or an open complaint | The top of the page, in its own list "Needs you", above every band. No nudge is drafted | `guardrails.status_blocks` of change B. The priority code never sees these leads: it is called only for leads the guardrails let through, so no rule in a file can rank them back in |
 | Booked, declined, handed off, older than the work window | As today | `core/leads.py`, unchanged |
 
@@ -414,19 +423,21 @@ A lead who has not written, which is most new leads, is ranked by the rows that 
 
 **Constraints touched.** None is loosened. The two exclusions are guardrails, checked before ranking. Nothing is sent to a model.
 
-**How it is checked.** Tests: one per rule row; an angry lead and a suppressed lead never get a band whatever `rules.yaml` says; a lead with no message gets a band from age alone; the reason line holds no message text. For the user: `leads --signals` must print 301 followable leads and 66 booked later; `leads --monitor` prints the bands; then reading the top ten in the page.
+**How it is checked.** Tests: one per rule row; an angry lead, a suppressed lead and a lead waiting for a stop confirmation never get a band whatever `rules.yaml` says; a lead with no message gets a band from age alone; the reason line holds no message text. For the user: `leads --signals` must print 301 followable leads and 66 booked later; `leads --monitor` prints the bands; then reading the top ten in the page.
 
 **Open questions.**
 
 | Question | Recommended default |
 |---|---|
-| The thresholds and the tags that count for High | As in the table; the user edits `rules.yaml` |
-| Should a High lead also get faster playbook steps? | No. The band only orders the work. Timing stays the playbook's |
+| The thresholds and the tags that count for High | **Answered 2026-12-22: as recommended.** As in the table; the user edits `rules.yaml` |
+| Should a High lead also get faster playbook steps? | **Answered 2026-12-22: as recommended.** No. The band only orders the work. Timing stays the playbook's |
 | "Value": several dogs, more services. Rank across bands? | No, inside the band only, until there is data |
 | Leads older than 30 days are not worked today. Rank them as Low and show them? | No change: they stay counted only. History gives them 2% |
 | What is the abandoned-booking record's life: is it removed when the customer books? | Ask engineering. Until answered, "left the booking at step X" is used for wording (change E) and not for ranking |
 
-## 10. Changes to plan section 2 (the user must approve these)
+## 10. Changes to plan section 2 (approved by the user, 2026-12-22)
+
+**Approved.** The user answered the question "写定时消息时,可以把标签的具体内容发给模型吗?" with "可以" on 2026-12-22, as passed on by the main session. That is the approval of the third row below in the form of option 1: the writer of timed messages receives tag labels, the fixed fields and the short `detail`, with the checks of section 3 on every `detail` and with `use_message_text` as the switch. The first two rows add no new kind of data. `docs/plan.md` section 2 itself is not edited by this plan: the build session of T3 edits it and quotes this approval.
 
 Section 2 fixes what each model call receives. Three rows change. Nothing adds phones, emails or names; every new text passes the scrub and the outgoing check.
 
@@ -436,7 +447,7 @@ Section 2 fixes what each model call receives. Three rows change. Nothing adds p
 | Reply in a conversation | "tags" = labels | Labels, plus specifics, plus each tag's action, plus the status | No. This call already receives the real past messages the specifics come from |
 | **Write a timed message** | No tags; "real past messages, scrubbed: no" | Tag labels, specifics, actions, the status; the price lookup when "asks about price" applies; one new card line (automatic text already sent) | **Yes.** A tag's `detail` is a short paraphrase of a real message. Today this call receives nothing derived from real messages |
 
-The third row is the one to decide. Options: (1) approve it: the writer receives labels, the fixed fields (days, part of day) and the short `detail`; (2) approve labels and fixed fields only, no free `detail`: "special requests" would then tell the writer a request exists, not what it is. Recommended: option 1, with the checks of section 3 on every `detail` and with `use_message_text` in `shop.yaml` as the switch: when it is off, no `detail` is sent to any call.
+The third row was the one to decide, and the user chose option 1. The options as they were put: (1) approve it: the writer receives labels, the fixed fields (days, part of day) and the short `detail`; (2) approve labels and fixed fields only, no free `detail`: "special requests" would then tell the writer a request exists, not what it is. Recommended: option 1, with the checks of section 3 on every `detail` and with `use_message_text` in `shop.yaml` as the switch: when it is off, no `detail` is sent to any call.
 
 Plan 1.9 also needs one sentence: "the message behind a tag is not sent back to the model" stays, and "a tag's specifics may be" is added.
 
@@ -447,9 +458,9 @@ All of it starts after piece 7b is committed: 7b is changing `core/ledger.py`, `
 | Piece | Depends on | Touches |
 |---|---|---|
 | T1 (C, F, the history table of H) | 7b committed | new `core/textclean.py`; `core/tags.py` (`thread`); `core/leads.py` (`--by-source`, `--signals`); `runtime/cli.py`; `core/state.py` and the page for the channel table |
-| T2 (A, B data, G format) | T1; the user's answers to sections 3, 4 and 8; an edited `tags.yaml` | `core/tags.py`, `core/ledger.py`, `core/state.py`, the drawer in `web/index.html`, `tags.yaml` |
-| T3 (B rules, G actions, E) | T2; the user's approval of section 10 | `core/guardrails.py`, `core/planner.py`, `core/conversation.py`, `core/writer.py`, `core/tools.py`, `core/simulator.py`, `playbooks/new-lead.yaml` and `.md`, `knowledge/new-lead-follow-up.md`, the held reply in the page |
-| T4 (H: bands, reason line, sorted list) | T3; the user's answers on the rules of section 9.3 | new `core/priority.py`; `rules.yaml` (a `priority:` section); `core/state.py`; `core/planner.py` and `core/writer.py` (order only); the list in `web/index.html` |
+| T2 (A, B data, G format) | T1. The user's answers are in (section 12). `tags.yaml` gets its new fields in this piece | `core/tags.py`, `core/ledger.py`, `core/state.py`, the drawer in `web/index.html`, `tags.yaml` |
+| T3 (B rules, G actions, E) | T2. The user approved section 10 on 2026-12-22 | `core/guardrails.py`, `core/planner.py`, `core/conversation.py`, `core/writer.py`, `core/tools.py`, `core/simulator.py`, `playbooks/new-lead.yaml` and `.md`, `knowledge/new-lead-follow-up.md`, the held reply in the page |
+| T4 (H: bands, reason line, sorted list) | T3. The user took the rules of section 9.3 as proposed on 2026-12-22 | new `core/priority.py`; `rules.yaml` (a `priority:` section); `core/state.py`; `core/planner.py` and `core/writer.py` (order only); the list in `web/index.html` |
 | Can wait until after piece 8 | | T4 as a whole; Groomer identity in a tag; the web-source table in the page; setting a status by hand in the page |
 
 Re-runs after the build, with rough call counts:
@@ -470,9 +481,9 @@ Documents the build sessions must update, each with its Chinese twin:
 |---|---|
 | `docs/plan.md` 1.3 | Held replies for an unhappy customer; a timed message may state a price when "asks about price" applies |
 | `docs/plan.md` 1.5 | `get_lead_card` returns tags with specifics and the status; `get_lead_funnel` returns the channel table; `list_open_leads` returns the band and the reason |
-| `docs/plan.md` 1.7 | New guardrail "Status"; the complaint hand-off as code; the price check on timed messages; the `suppress` rule |
+| `docs/plan.md` 1.7 | New guardrail "Status"; the complaint hand-off as code; the price check on timed messages; the `confirm_stop` rule (a tag never suppresses on its own; the user confirms in "Needs you") |
 | `docs/plan.md` 1.9 | Specifics, statuses, actions, cleaning; what is and is not sent back to the model |
-| `docs/plan.md` 2 | The three rows of section 10, after the user approves them |
+| `docs/plan.md` 2 | The three rows of section 10. The user approved them on 2026-12-22; the T3 session makes the edit and quotes the approval |
 | `docs/plan.md` 1.3 and 1.10 | Step 1 (Monitor) sets a band and a reason per lead; the page sorts by band with "Needs you" on top |
 | `docs/plan.md` 3 | The data note that 81% of booked leads book within the hour, and that the abandoned-booking record is unconfirmed |
 | `docs/plan.md` 4 | Rows for T1, T2, T3, T4 |
@@ -482,18 +493,20 @@ Documents the build sessions must update, each with its Chinese twin:
 
 ## 12. What the user must answer before the build
 
-T1 needs no answer and can start as soon as piece 7b is committed.
+**All nine questions were answered by the user on 2026-12-22. T2, T3 and T4 have no open user question left.** T1 needed none. The one question for engineering, below the table, stays open and blocks nothing.
 
-| # | Needed for | Question | Recommended default |
+The answers came in two messages passed on by the main session. The first: "这些标签都先留着" (question 2). The second, quoted as given: "写定时消息时,可以把标签的具体内容发给模型吗? 可以；仅凭一个标签就能把线索放进禁发名单吗? 变成needs you手动确认；对'不满意'的客户,对话中的回复也要等你批准吗? 要；其他都按键以来". The last words are a typo for "其他都按建议来": everything else as recommended. The smaller questions inside sections 3 to 9 that are not in this table are read the same way: their recommended defaults stand.
+
+| # | Needed for | Question | Answer (2026-12-22) |
 |---|---|---|---|
-| 1 | T2 | Is a complaint a flag beside the status, or a sixth status? | A flag |
-| 2 | T2 | Which tags stay, merge or go (the table in section 8) | As proposed: 10 tags |
-| 3 | T2 | Does an old status wear off? | No; it shows its date and the user can clear it |
-| 4 | T3 | May the writer of timed messages receive tag specifics (section 10)? | Yes, with the checks and the `use_message_text` switch |
-| 5 | T3 | May a tag alone put a lead on the suppression list? | Only at high confidence; otherwise the user confirms |
-| 6 | T3 | For an unhappy customer, do replies inside a conversation wait for approval too, or only timed messages? | Both, as the user's wording "drafts first" suggests |
-| 7 | T3 | May a timed message state a price for a lead who asked about price? | Yes, a catalog price only, when weight and service are known |
-| 8 | T4 | The band rules of section 9.3: the day limits and which tags make a lead High | As proposed. Only the age rows and the pet-and-weight row are backed by history; the rest is the user's judgment |
-| 9 | T4 | Does the band only order the work, or also change a lead's steps and timing? | Only the order |
+| 1 | T2 | Is a complaint a flag beside the status, or a sixth status? | **As recommended:** a flag |
+| 2 | T2 | Which tags stay, merge or go (the table in section 8) | **Answered by the user, 2026-12-22: keep all** ("这些标签都先留着"). All 18 tags stay; the 5 statuses move to change B, which is the main session's reading of "状态要单独处理" |
+| 3 | T2 | Does an old status wear off? | **As recommended:** no; it shows its date and the user can clear it |
+| 4 | T3 | May the writer of timed messages receive tag specifics (section 10)? | **Yes** ("可以"). This is the user's approval of the change to plan section 2: option 1 of section 10, with the checks and the `use_message_text` switch |
+| 5 | T3 | May a tag alone put a lead on the suppression list? | **No, differently from the recommendation** ("变成needs you手动确认"). Whatever the confidence, the lead becomes a "Needs you" item and the user confirms by hand. A real STOP word found by code works as today. Until the user confirms, the lead's timed messages are held (the main session's reading, the safe default) |
+| 6 | T3 | For an unhappy customer, do replies inside a conversation wait for approval too, or only timed messages? | **Both** ("要") |
+| 7 | T3 | May a timed message state a price for a lead who asked about price? | **As recommended:** yes, a catalog price only, when weight and service are known |
+| 8 | T4 | The band rules of section 9.3: the day limits and which tags make a lead High | **As recommended:** as proposed. Only the age rows and the pet-and-weight row are backed by history; the rest is the user's judgment |
+| 9 | T4 | Does the band only order the work, or also change a lead's steps and timing? | **As recommended:** only the order |
 
 One question is for engineering, not the user: whether an abandoned-booking record is removed or re-linked when the customer books (section 9.1). It blocks nothing; until answered the booking step is not used for ranking.

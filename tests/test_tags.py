@@ -252,6 +252,48 @@ class Tagger(Shop):
         self.assertEqual((led.tags(), led.calls()), ({}, []))
 
 
+class Cleaned(Shop):
+    """Piece T1, change C: the text is cleaned before it is read. Lead 3's only message is a quoted old email;
+    lead 4 wrote an email in web code with a quote under it. Both emails are invented."""
+
+    def setUp(self):
+        super().setUp()
+        con = sqlite3.connect(self.shop.snapshot_path)
+        con.executemany("INSERT INTO messages VALUES (?,?,?,?,?,?,?)", [
+            says(3, 5, "On Mon, Dec 21, 2026 at 9:04 AM Made Up Spa <hello@mail.example.com> wrote: > Your visit is on Friday. > > Reply to confirm."),
+            says(4, 5, "<html><head><style>p{margin:0}</style></head><body><p>Do you have <b>Saturday</b> times?</p></body></html> "
+                       "On Dec 21, 2026, at 9:04 AM, Made Up Spa wrote: > the old words of the shop"),
+        ])
+        con.commit()
+        con.close()
+
+    def test_the_tagger_gets_the_cleaned_text_and_an_email_that_is_only_a_quote_is_no_signal(self):
+        self.approved_list()
+        stub = tm.Stub(tm.answer(Tagger.GOOD))
+        self.out(tags.run, self.shop, client=stub)
+        self.assertEqual(len(stub.requests), 2)                          # leads 1 and 4; lead 3 has nothing of its own
+        user = stub.requests[1]["messages"][0]["content"]
+        self.assertIn("customer: Do you have Saturday times?", user)
+        for gone in ("<p>", "margin", "the old words", "wrote:"):
+            self.assertNotIn(gone, user)
+        rows = self.led().tags()
+        self.assertEqual((rows[3][0]["tag"], rows[3][0]["note"]), ("no_signal", "no messages"))
+
+    def test_the_dry_runs_print_what_was_cleaned(self):
+        self.approved_list()
+        _, said = self.out(tags.run, self.shop, dry_run=True)
+        self.assertIn("2 would be one call each", said)
+        self.assertIn("messages cleaned: 2   messages empty after cleaning: 1", said)
+        _, said = self.out(tags.propose, self.shop, dry_run=True)
+        self.assertIn("messages cleaned: 2   messages empty after cleaning: 1", said)
+
+    def test_the_page_shows_the_cleaned_message_behind_a_tag(self):
+        self.approved_list()
+        self.out(tags.run, self.shop, client=tm.Stub(tm.answer(Tagger.GOOD), tm.answer(Tagger.GOOD)))
+        lead = {l["id"]: l for l in self.page()["leads"]}
+        self.assertEqual(lead["c4"]["tags"][0]["evidence"]["text"], "Do you have Saturday times?")
+
+
 class Rows(unittest.TestCase):
     def test_tags_of_a_conversation_never_replace_the_tags_from_real_history(self):
         led = ledger.Ledger()

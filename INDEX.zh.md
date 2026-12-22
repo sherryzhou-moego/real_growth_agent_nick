@@ -32,6 +32,7 @@
 | `docs/handover/piece-6-handover.md` | 要改标签清单怎么生成、线索怎么打标签、账本里的标签行或线索抽屉里的标签（第 6 块）时读；开始第 7a 块（在对话过程中更新线索标签）时也读。 |
 | `docs/handover/piece-7a-handover.md` | 要改顾客模拟器、回复调用和它的动作、价格护栏、实时标签、线索的时钟或 `simulate --reset`（第 7a 块），或者要开始第 7b 块（在页面里显示对话）时，读这份。 |
 | `docs/handover/piece-7b-handover.md` | 在以下情况阅读本文件：要改线索抽屉的 Overview 和 Chat 标签页、以客户身份打字、模拟器的暂停和交还、三个对话接口或 `state.json` 里的对话数据（第 7b 块），或者要开始第 8 块。 |
+| `docs/handover/piece-t1-handover.md` | 在以下情况阅读本文件：要改打标签前的消息文本清洗、渠道表（`leads --monitor --by-source`）或历史表（`leads --signals`）（T1）时；或者要开始 T2（重新给线索打标签）或 T4（按历史表定优先级规则）时。 |
 | `docs/handover/lead-definition-finding.md` | 需要了解“线索”和“已预约”是怎么定义出来、怎么和演示页数字对上的这段经过时读；现行定义在 `growth-agent-runtime/core/leads.py` 的开头。 |
 | `docs/handover/services-research-handover.md` | 只需要服务调研的简短版（行过滤条件、陷阱、关键数量），不想打开完整的 `growth-agent-runtime/docs/services-research.md` 时读。 |
 | **`knowledge/`：agent 知道的、不属于某一家店的知识** | |

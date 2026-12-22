@@ -172,6 +172,19 @@ Schedule 标签现在是预约状态页。它的数据是 `state.json` → `sche
 
 不在页面里的：重置模拟（`python -m runtime simulate --reset`）、选择哪些线索被模拟，以及模拟客户除态度之外的人设。
 
+## T1（2026 年 12 月 22 日）：任务上的渠道表
+
+在 `index.html` 里搜索 `piece T1`（2 处标记）。细节见 `../docs/handover/piece-t1-handover.md`。
+
+| 内容 | 做法 |
+|---|---|
+| 表格 | `liveChannelsHtml()`，在 `liveNums` 旁边。每个来源一行，外加一行“All”：线索数、已预约、预约率、未预约、第一小时之后预约的、30 天以前的、店员发过短信的、客户写过消息的。数据没给出的比率（不到 20 条线索）留空 |
+| 画在哪里 | `view.data.live` 有值时，`renderNums(view)` 把它加在任务数字的下方。它属于 `nums` 这一块，所以和数字一起重画 |
+| 数据 | `state.json` → `funnel.channels`（`core/state.py`，来自 `core.leads.channel_table`）。只用真实数据；只有计数和比率，不出现任何一条线索。这个字段不存在时（这一块之前写的 `state.json`）什么都不画 |
+| 页面上没有的 | 网页来源表（只在 `leads.json` 的 `funnel.web_sources` 里）和 `leads --signals` 的历史表 |
+
+线索抽屉里“标签背后的消息”现在显示清洗后的文本（`core/textclean.py`）；页面代码没有为此改动。
+
 ## 预览
 
 在 `growth-agent-runtime/` 下运行 `python -m runtime serve`，然后打开 `http://127.0.0.1:8775/`。改代码之前启动的 `serve` 仍在跑旧代码（页面是从磁盘读的，服务器不是）：要重启它。在 Claude Code 里：`../../.claude/launch.json` 的 `growth-agent-web` 运行的是同一条命令。

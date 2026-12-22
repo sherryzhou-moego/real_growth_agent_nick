@@ -172,6 +172,19 @@ A real lead's drawer has two tabs, Overview and Chat. The data comes with `GET /
 
 Not in the page: resetting the simulation (`python -m runtime simulate --reset`), choosing which leads are simulated, and the simulated customer's persona beyond its attitude.
 
+## Piece T1 (December 22, 2026): the channel table on the task
+
+Search `index.html` for `piece T1` (2 marked places). Details: `../docs/handover/piece-t1-handover.md`.
+
+| What | How |
+|---|---|
+| The table | `liveChannelsHtml()`, next to `liveNums`. One row per source and a row "All": leads, booked, booked rate, not booked, booked after the first hour, older than 30 days, your team texted, customer wrote. A rate that the data does not give (under 20 leads) is left empty |
+| Where it is drawn | `renderNums(view)` adds it under the task's numbers when `view.data.live` is set. It is part of the `nums` part, so it is redrawn with the numbers |
+| Its data | `state.json` → `funnel.channels` (`core/state.py`, from `core.leads.channel_table`). Real rows only; counts and rates, no lead is named. When the field is missing (a `state.json` written before this piece) nothing is drawn |
+| Not in the page | The web-source table (`funnel.web_sources` in `leads.json` only) and the history table of `leads --signals` |
+
+The lead drawer's "message behind a tag" now shows the cleaned text (`core/textclean.py`); the page code did not change for it.
+
 ## Preview
 
 `python -m runtime serve` from `growth-agent-runtime/`, then `http://127.0.0.1:8775/`. A `serve` started before a code change still runs the old code (the page is read from disk, the server is not): restart it. From Claude Code: the `growth-agent-web` entry in `../../.claude/launch.json` runs the same command.

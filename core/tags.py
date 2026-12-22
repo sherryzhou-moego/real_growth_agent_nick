@@ -39,7 +39,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from core import apikey, approval, ledger, memory, model, outgoing, tools
+from core import apikey, approval, ledger, memory, model, outgoing, textclean, tools
 from core.shop import Shop
 
 CALL_LIST, CALL_TAG = "tag_list", "tagger"
@@ -248,9 +248,14 @@ def _forms_pattern(names):
     return re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, forms)) + r")(?!\w)") if forms else None
 
 
-def thread(con: sqlite3.Connection, customer_id, since=None) -> list:
+def thread(con: sqlite3.Connection, customer_id, since=None, stats=None) -> list:
     """The customer's messages, oldest first: {"id", "kind", "at", "text"}. kind = inbound, staff_text or
-    auto_text (core.state.message_kind). `id` is the message's row id in the snapshot."""
+    auto_text (core.state.message_kind). `id` is the message's row id in the snapshot.
+
+    The text is cleaned first (core.textclean: no web code, no quoted old email, no signature line). A
+    message that is empty after cleaning is left out, as if it was not written. `stats`, when given, is a
+    dict that counts the messages a person wrote: "cleaned" (something was removed) and "empty" (nothing
+    was left)."""
     from core.state import message_kind
     sql, args = ("SELECT rowid AS id, type, method, source, target_type, create_time, message_text FROM messages "
                  "WHERE customer_id = ?"), [customer_id]
@@ -258,8 +263,15 @@ def thread(con: sqlite3.Connection, customer_id, since=None) -> list:
         sql, args = sql + " AND create_time >= ?", args + [since]
     out = []
     for r in con.execute(sql + " ORDER BY create_time, rowid", args):
-        if (r["message_text"] or "").strip():
-            out.append({"id": r["id"], "kind": message_kind(r), "at": int(r["create_time"] or 0), "text": r["message_text"]})
+        raw = r["message_text"] or ""
+        if not raw.strip():
+            continue
+        text, kind = textclean.clean_message(raw), message_kind(r)
+        if stats is not None and kind != "auto_text":
+            stats["cleaned"] = stats.get("cleaned", 0) + textclean.was_cleaned(raw, text)
+            stats["empty"] = stats.get("empty", 0) + (not text)
+        if text:
+            out.append({"id": r["id"], "kind": kind, "at": int(r["create_time"] or 0), "text": text})
     return out
 
 
@@ -320,8 +332,8 @@ def sample(con: sqlite3.Connection, count=THREADS, seed=SEED) -> list:
     return sorted(random.Random(seed).sample(ids, min(count, len(ids))))
 
 
-def list_requests(shop: Shop, con: sqlite3.Connection, count=THREADS, batch=BATCH, seed=SEED) -> list:
-    """One request per batch of sampled threads: [{"request", "names", "threads"}]."""
+def list_requests(shop: Shop, con: sqlite3.Connection, count=THREADS, batch=BATCH, seed=SEED, stats=None) -> list:
+    """One request per batch of sampled threads: [{"request", "names", "threads"}]. `stats`: see `thread`."""
     tz, staff = ZoneInfo(shop.timezone), _forms_pattern(staff_names(con))
     ids, jobs = sample(con, count, seed), []
     for i in range(0, len(ids), batch):
@@ -330,7 +342,7 @@ def list_requests(shop: Shop, con: sqlite3.Connection, count=THREADS, batch=BATC
         pattern = _forms_pattern(names)
         blocks = []
         for n, cid in enumerate(part, 1):
-            lines, _ = render(thread(con, cid), tz, scrubber(shop, cid, staff, pattern), LIST_MESSAGES)
+            lines, _ = render(thread(con, cid, stats=stats), tz, scrubber(shop, cid, staff, pattern), LIST_MESSAGES)
             if lines:
                 blocks.append(f"thread {n}\n" + "\n".join(lines))
         text = "\n\n".join(blocks)
@@ -393,7 +405,8 @@ def propose(shop: Shop, dry_run=False, again=False, client=None, count=THREADS, 
         current = load_list(shop)
         con = _snapshot(shop)
         try:
-            jobs = list_requests(shop, con, count, batch)
+            cleaning = {}
+            jobs = list_requests(shop, con, count, batch, stats=cleaning)
         finally:
             con.close()
         read = sum(j["threads"] for j in jobs)
@@ -406,6 +419,8 @@ def propose(shop: Shop, dry_run=False, again=False, client=None, count=THREADS, 
                   + (f" ({', '.join(kinds)})" if kinds else ""))
             print(f"  largest request: {max((len(json.dumps(j['request'])) for j in jobs), default=0)} characters   "
                   f"model: {model.MODEL}   API key set: {'yes' if apikey.status(shop)['set'] else 'no'}")
+            print(f"  messages cleaned: {cleaning.get('cleaned', 0)}   messages empty after cleaning: {cleaning.get('empty', 0)}"
+                  f"   (messages a person wrote, in the sampled threads)")
             return 0
         if current and current["approved"] and not again:
             raise Stop(f"shops/{shop.slug}/{FILE_NAME} is already approved ({len(current['tags'])} tags). "
@@ -485,10 +500,11 @@ def tag_system(tag_list) -> list:
     return [TAG_TASK + lines]
 
 
-def lead_job(shop: Shop, con: sqlite3.Connection, lead: dict, token, tag_list, now, tz, staff_pattern) -> dict:
-    """What one tagger call needs, or {"skip": why} when the lead has nothing a person wrote."""
+def lead_job(shop: Shop, con: sqlite3.Connection, lead: dict, token, tag_list, now, tz, staff_pattern, stats=None) -> dict:
+    """What one tagger call needs, or {"skip": why} when the lead has nothing a person wrote (after
+    cleaning: a message that is only web code or a quoted old email does not count). `stats`: see `thread`."""
     cid = lead["customer_id"]
-    messages = thread(con, cid, since=int(lead["created_at"]) - 300)
+    messages = thread(con, cid, since=int(lead["created_at"]) - 300, stats=stats)
     if not written(messages):
         return {"skip": "no messages" if not messages else "automatic messages only"}
     names = tools.owner_names(con, [cid])
@@ -548,7 +564,7 @@ def run(shop: Shop, dry_run=False, again=False, limit=None, client=None) -> int:
         now = int(datetime.strptime(monitor["as_of_utc"] + " +0000", "%Y-%m-%d %H:%M:%S %z").timestamp())
         counts = {k: 0 for k in ("leads", "already tagged", "no signal, no call", "calls", "tagged", "no signal, model",
                                  "new tag proposed")}
-        refused, size = {}, 0
+        refused, size, cleaning = {}, 0, {}
         try:
             staff = _forms_pattern(staff_names(con))
             with ledger.session(shop) as led:
@@ -560,7 +576,7 @@ def run(shop: Shop, dry_run=False, again=False, limit=None, client=None) -> int:
                         counts["already tagged"] += 1
                         continue
                     token = "L-0000" if dry_run else led.token(cid)
-                    job = lead_job(shop, con, lead, token, tag_list, now, tz, staff)
+                    job = lead_job(shop, con, lead, token, tag_list, now, tz, staff, stats=cleaning)
                     if "skip" in job:
                         counts["no signal, no call"] += 1
                         if not dry_run:
@@ -603,6 +619,8 @@ def run(shop: Shop, dry_run=False, again=False, limit=None, client=None) -> int:
               + ("" if current and current["approved"] else " (not approved yet)")
               + f"   model: {model.model_for(CALL_TAG)}"
               + f"   API key set: {'yes' if apikey.status(shop)['set'] else 'no'}")
+        print(f"  messages cleaned: {cleaning.get('cleaned', 0)}   messages empty after cleaning: {cleaning.get('empty', 0)}"
+              f"   (messages a person wrote, of the leads not already tagged)")
         return 0
     print(f"Tags, {shop.slug}: " + ", ".join(f"{k} {v}" for k, v in counts.items() if v or k in ("leads", "calls", "tagged"))
           + ". Leads only; local rows, nothing is written to MoeGo.")
@@ -693,7 +711,7 @@ def page_tags(con: sqlite3.Connection, rows, tag_labels, tz) -> list:
             m = con.execute("SELECT message_text, create_time, type FROM messages WHERE rowid = ?",
                             (r["evidence_message_id"],)).fetchone()
             if m is not None:
-                evidence = {"text": shown(con, r["customer_id"], m[0]), "from": "customer" if m[2] == 2 else "shop",
+                evidence = {"text": shown(con, r["customer_id"], textclean.clean_message(m[0])), "from": "customer" if m[2] == 2 else "shop",
                             "at_local": datetime.fromtimestamp(int(m[1] or 0), tz).strftime("%Y-%m-%d %H:%M")}
         out.append({"key": r["tag"], "label": tag_labels.get(r["tag"]) or r["tag"].replace("_", " ").capitalize(),
                     "confidence": r["confidence"], "origin": r["origin"], "note": r["note"], "evidence": evidence})

@@ -55,6 +55,13 @@ LEAD_SOURCES = {"ob": "online booking", "if": "intake form", "call": "call", "te
 WORKED_SOURCES = ("ob", "if")
 WORK_WINDOW_DAYS = 30
 FORM_LINK_MINUTES = 10                  # an intake form is linked to an "if" lead created this close to it
+FIRST_HOUR = 3600                       # a lead that books within it booked in the visit that created the record
+MIN_RATE_LEADS = 20                     # a rate is shown only for a group of this many leads or more
+TRUST_LEADS = 30                        # a group under this many leads is marked "small" in the history table
+WEB_SOURCES = {"referral": "referral (a link from another site)", "organic_search": "search", "direct": "direct",
+               "paid_click": "paid ad", "unknown": "unknown", "all": "all"}
+BOOKING_DELAYS = (("within 10 minutes", 600), ("10 minutes to 1 hour", 3600), ("1 hour to 1 day", 86400),
+                  ("1 to 7 days", 7 * 86400), ("7 to 30 days", 30 * 86400))
 STATES = ("not_contacted", "contacted_no_reply", "replied_not_booked", "booked", "declined", "opted_out", "handed_off")
 OPEN_STATES = ("not_contacted", "contacted_no_reply", "replied_not_booked")   # still to be worked
 CLOSED_STATES = ("declined", "opted_out", "handed_off")                       # closed without a booking
@@ -147,9 +154,9 @@ def build(shop: Shop, extra_events=None):
     deleted = sum(1 for r, _ in rows if r["is_deleted"])
     rows = [(r, c) for r, c in rows if not r["is_deleted"]]
 
-    # appointments per customer: count and first start
-    appts = {r[0]: (r[1], r[2]) for r in con.execute(
-        """SELECT customer_id, count(*), min(appointment_date) FROM appointments
+    # appointments per customer: count, first start, and when the first appointment record was created
+    appts = {r[0]: (r[1], r[2], r[3]) for r in con.execute(
+        """SELECT customer_id, count(*), min(appointment_date), min(utc_create_time) FROM appointments
            WHERE is_block_name = 'Appointment' AND is_deprecate_name = 'No deprecate' GROUP BY customer_id""")}
 
     # phones: lead -> phones, phone -> customers
@@ -167,8 +174,15 @@ def build(shop: Shop, extra_events=None):
         """SELECT customer_id, marketing_campaigns_channels AS ch, is_consented FROM notification_configs
            WHERE deleted_at IS NULL OR deleted_at = 0""")}
     pets = defaultdict(list)
-    for r in con.execute("SELECT customer_id, breed, weight FROM pets WHERE status = 1 OR status IS NULL"):
+    for r in con.execute("SELECT customer_id, breed, weight, utc_create_time FROM pets WHERE status = 1 OR status IS NULL"):
         pets[r["customer_id"]].append(r)
+    # For the channel table and the history table (docs/tag-change-plan.md, changes F and H). Counts only.
+    has_request = {r[0] for r in con.execute("SELECT DISTINCT customer_id FROM booking_requests")}
+    web_source = {r[0]: r[1] for r in con.execute(
+        "SELECT customer_id, source_group FROM lead_attribution WHERE COALESCE(source_group, '') <> ''")}
+    calls = defaultdict(list)
+    for r in con.execute("SELECT customer_id, create_time FROM calls WHERE COALESCE(is_deleted, 0) = 0 ORDER BY create_time"):
+        calls[r[0]].append(r[1])
     abandon = {}
     for r in con.execute("SELECT customer_id, abandon_step, create_time FROM abandoned_bookings "
                          "WHERE customer_id > 0 ORDER BY create_time"):
@@ -189,8 +203,10 @@ def build(shop: Shop, extra_events=None):
     for r, created in rows:
         cid = r["customer_id"]
         merged = r["convert_to_customer_id"] or 0
-        n_appt, first_appt = appts.get(cid) or appts.get(merged) or (0, None)
+        n_appt, first_appt, appt_made = appts.get(cid) or appts.get(merged) or (0, None, None)
         created_ts = created.timestamp()
+        early_pets = [p for p in pets.get(cid, []) if p["utc_create_time"]
+                      and _utc(p["utc_create_time"]).timestamp() <= created_ts + FIRST_HOUR]
         mine = [m for m in msgs.get(cid, []) if m["create_time"] >= created_ts - 300]
         staff = [m for m in mine if is_code(m, "staff_written_text")]
         inbound = [m for m in mine if is_code(m, "inbound")]
@@ -250,8 +266,18 @@ def build(shop: Shop, extra_events=None):
             "got_recovery_text": bool(recovery),
             "has_pet": bool(mypets),
             "has_breed": any(p["breed"] for p in mypets),
-            "has_weight": any(p["weight"] not in (None, "", "0", "0.0") for p in mypets),
+            "has_weight": any(_has_weight(p) for p in mypets),
             "abandon_step": abandon.get(cid),
+            # History, real rows only (the snapshot). `booked_at`: when the first appointment record was made.
+            "booked_at": int(_utc(appt_made).timestamp()) if appt_made else None,
+            "web_source": web_source.get(cid),
+            "has_booking_request": cid in has_request or merged in has_request,
+            "pets_at_creation": len(early_pets),
+            "weight_at_creation": any(_has_weight(p) for p in early_pets),
+            "inbound_at": [m["create_time"] for m in inbound],
+            "staff_text_at": [m["create_time"] for m in staff],
+            "first_recovery_text_at": recovery[0]["create_time"] if recovery else None,
+            "call_at": [t for t in calls.get(cid, ()) if t >= created_ts - 300],
         })
 
     open_leads = [x for x in leads if x["state"] in OPEN_STATES]
@@ -309,6 +335,11 @@ def build(shop: Shop, extra_events=None):
             "by_source": {s: {"leads": sum(x["source"] == s for x in leads),
                               "booked": sum(x["source"] == s and x["booked"] for x in leads)} for s in LEAD_SOURCES},
             "by_week": by_week,
+            "channels": channel_table(leads, lambda x: x["source"], list(LEAD_SOURCES), LEAD_SOURCES),
+            "web_sources": channel_table(leads, lambda x: x["web_source"] or "unknown",
+                                         [k for k in WEB_SOURCES if k not in ("unknown", "all")]
+                                         + sorted({x["web_source"] for x in leads if x["web_source"]} - set(WEB_SOURCES)),
+                                         WEB_SOURCES),
         },
         "open_leads": {"all": summary(open_leads), "worked": summary(worked),
                        "skipped": len(open_leads) - len(worked), "skip_reasons": dict(skip_counts)},
@@ -322,6 +353,206 @@ def build(shop: Shop, extra_events=None):
                     "leads_who_wrote": sum(x["inbound_messages"] > 0 for x in leads)},
         "leads": sorted(leads, key=lambda x: x["created_local"], reverse=True),
     }
+
+
+# ── the channel table and the history table (docs/tag-change-plan.md, changes F and H 9.1) ──
+# Code only, from the snapshot: real rows, no model, counts and rates only. "Booked" is the definition at
+# the top of this file. The time of booking is when the lead's first appointment record was created.
+def _has_weight(pet) -> bool:
+    return pet["weight"] not in (None, "", "0", "0.0")
+
+
+def _is_booked(x) -> bool:
+    """Booked by a real appointment (not by a simulated or typed event laid over the lead)."""
+    return x["booked_at"] is not None
+
+
+def followable(x) -> bool:
+    """No appointment one hour after the record was created: the leads a follow-up can still move."""
+    return not _is_booked(x) or x["booked_at"] - x["created_at"] > FIRST_HOUR
+
+
+def _before_booking(x, times) -> list:
+    """The times that came before the lead booked (all of them when it never booked)."""
+    return [t for t in times if not _is_booked(x) or t < x["booked_at"]]
+
+
+def _rate(part, whole):
+    """A rate is given only for MIN_RATE_LEADS leads or more; below that the counts stand alone."""
+    return round(part / whole, 3) if whole >= MIN_RATE_LEADS else None
+
+
+def _counts(group) -> dict:
+    booked = sum(_is_booked(x) for x in group)
+    return {"leads": len(group), "booked": booked, "rate": _rate(booked, len(group))}
+
+
+def channel_table(leads, key, order, labels) -> list:
+    """One row per value of `key`, then "all" and, for a split that has it, "unknown" before "all"."""
+    rows = []
+    groups = [(k, [x for x in leads if key(x) == k]) for k in order]
+    if any(key(x) == "unknown" for x in leads):
+        groups.append(("unknown", [x for x in leads if key(x) == "unknown"]))
+    for k, group in groups + [("all", leads)]:
+        late, old = [x for x in group if followable(x)], [x for x in group if x["age_days"] > WORK_WINDOW_DAYS]
+        c = _counts(group)
+        rows.append({
+            "key": k, "label": labels.get(k, k.replace("_", " ")),
+            "leads": c["leads"], "booked": c["booked"], "booked_rate": c["rate"], "not_booked": c["leads"] - c["booked"],
+            "after_first_hour": _counts(late),          # leads with no appointment after one hour; booked = booked later
+            "older_than_30_days": _counts(old),
+            "shop_texted": sum(x["staff_texts"] > 0 for x in group),
+            "customer_wrote": sum(x["inbound_messages"] > 0 for x in group),
+        })
+    return rows
+
+
+def _pct(rate) -> str:
+    return "" if rate is None else f"{rate:.0%}"
+
+
+def _print_channels(data):
+    f = data["funnel"]
+    head = (f"{'':38} {'leads':>6} {'booked':>7} {'rate':>5} {'not booked':>11}   {'after 1h':>8} {'booked':>7} {'rate':>5}   "
+            f"{'over 30d':>8} {'booked':>7} {'rate':>5}   {'shop texted':>11} {'customer wrote':>14}")
+
+    def table(rows):
+        print(head)
+        for r in rows:
+            a, o = r["after_first_hour"], r["older_than_30_days"]
+            print(f"{r['label'][:38]:38} {r['leads']:>6} {r['booked']:>7} {_pct(r['booked_rate']):>5} {r['not_booked']:>11}   "
+                  f"{a['leads']:>8} {a['booked']:>7} {_pct(a['rate']):>5}   {o['leads']:>8} {o['booked']:>7} {_pct(o['rate']):>5}   "
+                  f"{r['shop_texted']:>11} {r['customer_wrote']:>14}")
+
+    print(f"Channel table, {data['shop']}, data as of {data['as_of_utc']} UTC. Real rows only (the snapshot); no model.")
+    print(f"Leads since {data['definitions']['lead_start']} by how the record was created. Booked = at least one real appointment, "
+          f"a cancelled one included; a merged record is followed.")
+    print(f"A rate is shown only for {MIN_RATE_LEADS} leads or more. \"after 1h\": leads with no appointment one hour after the record "
+          f"was created, and how many of them booked later. \"over 30d\": leads created more than {WORK_WINDOW_DAYS} days before the snapshot.\n")
+    table(f["channels"])
+    known = sum(r["leads"] for r in f["web_sources"] if r["key"] not in ("unknown", "all"))
+    print(f"\nBy web source. Limit: the web source is known for {known} of the {f['leads']} leads only "
+          f"(it was recorded for a few weeks in 2026); the other {f['leads'] - known} are the row \"unknown\".\n")
+    table(f["web_sources"])
+
+
+AGE_STEPS = (("1 hour", 3600), ("1 day", 86400), ("3 days", 3 * 86400), ("7 days", 7 * 86400), ("14 days", 14 * 86400),
+             ("30 days", 30 * 86400))
+
+
+def signals(data) -> dict:
+    """Booking rates per signal over the leads a follow-up can still move (not booked after one hour).
+    A signal counts only if it happened before the lead booked. Code only: nothing here reads a message."""
+    leads = data["leads"]
+    as_of = int(_utc(data["as_of_utc"]).timestamp())
+    base = [x for x in leads if followable(x)]
+
+    def row(label, group, note=""):
+        c = _counts(group)
+        return {"group": label, "leads": c["leads"], "booked": c["booked"], "rate": c["rate"],
+                "small": c["leads"] < TRUST_LEADS, "note": note}
+
+    def split(pairs):
+        rows = [row(label, [x for x in base if test(x)]) for label, test in pairs]
+        return [r for r in rows if r["leads"]] or rows[:1]      # an empty group is not listed
+
+    delay = Counter()
+    for x in leads:
+        wait = None if not _is_booked(x) else x["booked_at"] - x["created_at"]
+        delay["never" if wait is None else next((name for name, top in BOOKING_DELAYS if wait <= top), "after 30 days")] += 1
+
+    ages = []
+    for label, t in AGE_STEPS:        # only leads old enough for the next 30 days to be in the snapshot
+        group = [x for x in leads if (not _is_booked(x) or x["booked_at"] - x["created_at"] > t)
+                 and as_of - x["created_at"] >= t + 30 * 86400]
+        booked = sum(_is_booked(x) and x["booked_at"] - x["created_at"] <= t + 30 * 86400 for x in group)
+        ages.append({"group": f"still not booked at {label}", "leads": len(group), "booked": booked,
+                     "rate": _rate(booked, len(group)), "small": len(group) < TRUST_LEADS, "note": ""})
+
+    wrote = lambda x: _before_booking(x, x["inbound_at"])
+    texted = lambda x: _before_booking(x, x["staff_text_at"])
+    first_text_hours = lambda x: (texted(x)[0] - x["created_at"]) / 3600
+    recovery = lambda x: bool(_before_booking(x, [x["first_recovery_text_at"]] if x["first_recovery_text_at"] else []))
+    weekend = lambda x: date.fromisoformat(x["created_local"][:10]).weekday() >= 5
+    replied_then_booked = [x for x in base if _is_booked(x) and wrote(x)]
+    soon = sum(x["booked_at"] - wrote(x)[-1] <= 3 * 86400 for x in replied_then_booked)
+
+    return {
+        "shop": data["shop"], "as_of_utc": data["as_of_utc"],
+        "all": _counts(leads), "base": _counts(base),
+        "time_to_booking": [{"group": name, "leads": delay[name]} for name in [n for n, _ in BOOKING_DELAYS] + ["after 30 days", "never"]],
+        "not_signals": [
+            row("has a booking request on file", [x for x in base if x["has_booking_request"]],
+                "the request is the booking, waiting for the shop to accept: not a lead to chase"),
+            row("has an abandoned-booking step on file", [x for x in base if not x["has_booking_request"] and x["abandon_step"] is not None],
+                "too clean to be behaviour; to confirm with engineering before it is used either way"),
+            row("neither", [x for x in base if not x["has_booking_request"] and x["abandon_step"] is None],
+                "the leads whose outcome was really open"),
+        ],
+        "signals": [
+            {"signal": "Age of the lead (share that book in the next 30 days)", "rows": ages},
+            {"signal": "A pet on file when the record was created", "rows": split((
+                ("none", lambda x: x["pets_at_creation"] == 0), ("one", lambda x: x["pets_at_creation"] == 1),
+                ("two or more", lambda x: x["pets_at_creation"] >= 2)))},
+            {"signal": "A weight on file when the record was created", "rows": split((
+                ("no", lambda x: not x["weight_at_creation"]), ("yes", lambda x: x["weight_at_creation"])))},
+            {"signal": "Source", "rows": split((
+                ("online booking", lambda x: x["source"] == "ob"), ("intake form", lambda x: x["source"] == "if"),
+                ("call, text", lambda x: x["source"] not in WORKED_SOURCES)))},
+            {"signal": "The customer wrote before booking", "rows": split((
+                ("no", lambda x: not wrote(x)), ("yes", lambda x: bool(wrote(x))),
+                ("  one message", lambda x: len(wrote(x)) == 1), ("  two or more", lambda x: len(wrote(x)) >= 2)))},
+            {"signal": "The staff texted before booking", "note": "the staff text the leads who had not booked, so a lower rate "
+                                                                  "does not mean texting hurts",
+             "rows": split((
+                ("no", lambda x: not texted(x)), ("yes", lambda x: bool(texted(x))),
+                ("  first text within a day", lambda x: bool(texted(x)) and first_text_hours(x) <= 24),
+                ("  first text in 1 to 3 days", lambda x: bool(texted(x)) and 24 < first_text_hours(x) <= 72),
+                ("  first text later", lambda x: bool(texted(x)) and first_text_hours(x) > 72)))},
+            {"signal": "The automatic recovery text went out", "rows": split((
+                ("no", lambda x: not recovery(x)), ("yes", recovery)))},
+            {"signal": "Consent for texts, as recorded now", "note": "not usable: consent is often recorded at booking, so it "
+                                                                     "follows the booking",
+             "rows": split((
+                ("none", lambda x: x["consent_tier"] == "none"), ("flag only", lambda x: x["consent_tier"] == "flag_only"),
+                ("explicit", lambda x: x["consent_tier"] == "explicit")))},
+            {"signal": "Created on", "rows": split((
+                ("a weekday", lambda x: not weekend(x)), ("a weekend", weekend)))},
+            {"signal": "A call before booking", "rows": split((
+                ("yes", lambda x: bool(_before_booking(x, x["call_at"]))),))},
+        ],
+        "booked_within_3_days_of_a_customer_message": {"booked_after_writing": len(replied_then_booked), "within_3_days": soon},
+        "needs_tags": ["asked about price", "asked about a time, or limited times", "said which service", "attitude (status)",
+                       "several dogs wanting service"],
+    }
+
+
+def _print_signals(s):
+    a, b = s["all"], s["base"]
+    print(f"History table, {s['shop']}, data as of {s['as_of_utc']} UTC. Real rows only (the snapshot); code only, no model.")
+    print(f"\nTime from the lead record to the first appointment record, all {a['leads']} leads:")
+    for r in s["time_to_booking"]:
+        print(f"  {r['group']:22} {r['leads']:>5}")
+    print(f"\nThe leads a follow-up can still move: not booked one hour after the record was created. "
+          f"{b['leads']} leads, {b['booked']} booked later ({_pct(b['rate'])}). Every rate below is over these {b['leads']}.")
+    print(f"A signal counts only if it happened before the lead booked. A rate is shown for {MIN_RATE_LEADS} leads or more; "
+          f"a group under {TRUST_LEADS} leads is marked \"small\" and settles nothing.\n")
+    line = lambda r: (f"  {r['group']:40} {r['leads']:>6} {r['booked']:>7} {_pct(r['rate']):>5}  "
+                      f"{'small' if r['small'] else '':6}{r.get('note') or ''}")
+    print(f"  {'':40} {'leads':>6} {'booked':>7} {'rate':>5}")
+    print("Two groups that look like signals and are not")
+    for r in s["not_signals"]:
+        print(line(r))
+    for sig in s["signals"]:
+        print(sig["signal"] + (f"   ({sig['note']})" if sig.get("note") else ""))
+        for r in sig["rows"]:
+            print(line(r))
+    w = s["booked_within_3_days_of_a_customer_message"]
+    print(f"\nOf the {w['booked_after_writing']} leads that wrote and then booked, {w['within_3_days']} booked within 3 days "
+          f"of their last message. Too few to settle anything.")
+    print("Not in this table yet, because they need the tags of piece T2: " + "; ".join(s["needs_tags"]) + ".")
+    print("Not measurable from the snapshot: how fast the first contact was (the shop almost never texted within an hour), "
+          "and no uplift from follow-up can be read from this history.")
 
 
 def _print(data, show_all):
@@ -364,12 +595,20 @@ def _print(data, show_all):
               f"{x['consent_tier']:9} {x['staff_texts']:>5} {x['inbound_messages']:>3}  {', '.join(x['skip'])}")
 
 
-def monitor(shop: Shop, show_all=False, quiet=False):
+def monitor(shop: Shop, show_all=False, quiet=False, by_source=False):
     data = build(shop)
     out = shop.snapshot_path.parent / "leads.json"
     out.write_text(json.dumps(data, indent=1))
     out.chmod(0o600)
-    if not quiet:
+    if by_source:
+        _print_channels(data)
+    elif not quiet:
         _print(data, show_all)
     print(f"\nWritten: {out}")
+    return 0
+
+
+def print_signals(shop: Shop):
+    """`leads --signals`: the history table. Reads the snapshot, writes nothing."""
+    _print_signals(signals(build(shop)))
     return 0

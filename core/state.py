@@ -354,6 +354,8 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             "booked_rate": f["booked_rate"],
             "by_state": f["by_state"],
             "by_source": f["by_source"],
+            # Piece T1: the channel table (core.leads.channel_table). Real rows only; counts and rates.
+            "channels": f.get("channels", []),
             "not_booked_all": monitor["open_leads"]["all"]["by_state"],
         },
         "task": {

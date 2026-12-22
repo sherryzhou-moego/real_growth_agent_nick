@@ -144,6 +144,7 @@ Guardrails run when the lead list is built and again on every draft and reply.
 | New tags | The tagger may propose one; it applies only after the user accepts |
 | Evidence | Each tag keeps a confidence and the message behind it. The message is shown in the page only; it is not sent back to the model |
 | Check | The user reviews the tags of 30 leads before they are relied on |
+| Cleaning (piece T1) | Before a message is read for tags it is cleaned by code (`core/textclean.py`): web code, a quoted old email and signature lines are removed. A message that is empty afterwards counts as not written. The same cleaned text feeds the tag list call, the tagger and the real past messages of the reply call; the page shows it as the message behind a tag. Less text goes to the model, never more; the snapshot is not changed |
 
 ### 1.10 The page
 
@@ -230,6 +231,8 @@ The scrub removes phones, emails and names found in the snapshot. Free text can 
 | Open slots are not stored | Computed: staff availability minus booked services minus blocks, inside shop hours. `staff_availability_day_hour.day_id` matches ids in two tables, so `day_type` must be confirmed. Backtest pass mark: 95% of booked services start inside computed availability. If it fails, booking still works and every slot and booking shows "slot unverified" |
 | Message code meanings are inferred | Kept in one mapping file as assumptions |
 | No real sending, so no uplift | Never reported as a number |
+| Most booked leads book in the visit that created the record | On the current snapshot 280 of the 346 booked leads (81%) had their first appointment record within one hour of the lead record. The leads a follow-up can move are the other 301; 66 of them booked later (22%). `leads --signals` prints this and the booking rate per signal, over those 301 (piece T1). The 60% of the funnel is not the base for priority |
+| The abandoned-booking record looks removed or re-linked once a customer books | Of the 301, the 116 with an abandoned-booking step on file booked 0 times. Too clean to be behaviour: to confirm with engineering before it is used either way |
 
 ### Shop content still missing
 
@@ -262,6 +265,8 @@ Each piece is one child session under 400k tokens and ends in something that run
 | 6 | Tags. **Built** (2026-12-22), with a stand-in for the model; `tags --propose` and `tags --run` wait for the user's API key, and the user's review of 30 comes after them: tag list from 200 threads, tagging of leads, tags in the drawer | yes | `tags --propose` writes a list for the user; `tags --run` tags leads only; the user has reviewed 30 |
 | 7a | Conversations in the command line. **Built** (2026-12-22); live run made on a temporary copy of the ledger, see `handover/piece-7a-handover.md`: simulator, personas, per-lead clock, `reply`, `book_slot`, `hand_off`, `record_opt_out`, the knowledge entries for replies, the intake questions and `get_service_prices` from `services.yaml`, live tags, Monitor reading the log, `--auto-approve`, `--reset` | yes | `simulate --auto-approve` runs the 20 to an end; states, bookings and tags change after each message; a STOP and a complaint take the right path; `--reset` restores the start |
 | 7b | Conversations in the page. **Built** (2026-12-22); checked in the browser on a temporary copy of the shop, see `handover/piece-7b-handover.md`: Overview and Chat tabs, bubbles with origin, the message box, simulator pause and hand-back, timeline as summary | yes | The user reads a whole conversation as a chat, types as the customer and gets a reply, reaches a booking that shows on the Schedule page |
+| T1 | Tag changes, part 1 (`tag-change-plan.md`: C, F and the history table of H). **Built** (2026-12-22), see `handover/piece-t1-handover.md`: the text is cleaned before it is read for tags; `leads --monitor --by-source` prints the channel table and the page shows it on the task; `leads --signals` prints booking rates per signal | no | No model call and no rule changed. `tags --run --dry-run` and `tags --propose --dry-run` print "messages cleaned"; the channel table's totals equal the funnel's |
+| T2, T3, T4 | The rest of `tag-change-plan.md`: specifics and status on a tag, the rules and actions, lead priority. Not built | T2 and T3 yes | See `tag-change-plan.md` sections 1 and 11 |
 | 8 | Ask panel for the owner | yes | The user asks owner questions and gets answers from the data; a rule change is saved as a proposal; each topic tried once |
 | 9 | Review and report, if wanted | yes | Decided when piece 8 is done |
 

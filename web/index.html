@@ -3521,6 +3521,25 @@
       ...LIVE_CLOSED_NUMS.filter(([id]) => closed[id]).map(([id, ico, sub]) => [id, t.state_labels[id] || id, closed[id], ico, sub]),
       ['won', 'Booked by the agent', 0, 'booked', 'Nothing has been sent']];
   }
+  // 03-live-agent (piece T1): the channel table under the task's numbers. Leads and bookings per source, computed by code
+  // from the snapshot (state.funnel.channels, real rows only). Counts and rates only: no lead is named here.
+  function liveChannelsHtml() {
+    const rows = LIVE.state && LIVE.state.funnel.channels;
+    if (!rows || !rows.length) return '';
+    const pct = r => (r == null ? '' : `${Math.round(r * 100)}%`), n = x => Number(x || 0).toLocaleString('en-US');
+    const part = c => `${n(c.booked)} of ${n(c.leads)}${c.rate == null ? '' : ` · ${pct(c.rate)}`}`;
+    const th = 'padding:6px 10px;text-align:right;font-size:12px;font-weight:600;color:var(--n-700);border-bottom:1px solid var(--n-300);white-space:nowrap', td = 'padding:6px 10px;text-align:right;border-bottom:1px solid var(--n-200);white-space:nowrap';
+    const head = ['Leads', 'Booked', 'Booked rate', 'Not booked', 'Booked after the first hour', 'Older than 30 days: booked', 'Your team texted', 'Customer wrote'];
+    return `
+      <div class="tnum" style="margin-top:12px;padding:12px 14px;border-radius:14px;background:var(--n-0);border:1px solid var(--n-300);overflow-x:auto">
+        <div style="font-weight:600;color:var(--n-900)">Leads and bookings by source <span class="tag st neutral">Real data</span></div>
+        <div style="margin:2px 0 8px;font-size:12.5px;color:var(--n-700)">Since ${esc(LIVE.state.funnel.since)}. Booked = at least one appointment, a cancelled one included. A rate is shown for 20 leads or more. “After the first hour”: leads with no appointment one hour after they came in, and how many booked later.</div>
+        <table style="border-collapse:collapse;width:100%;font-size:13px">
+          <tr><th style="${th};text-align:left">Source</th>${head.map(h => `<th style="${th}">${h}</th>`).join('')}</tr>
+          ${rows.map(r => `<tr${r.key === 'all' ? ' style="font-weight:600"' : ''}><td style="${td};text-align:left">${esc(r.label.charAt(0).toUpperCase() + r.label.slice(1))}</td>${[n(r.leads), n(r.booked), pct(r.booked_rate), n(r.not_booked), part(r.after_first_hour), part(r.older_than_30_days), n(r.shop_texted), n(r.customer_wrote)].map(v => `<td style="${td}">${v}</td>`).join('')}</tr>`).join('')}
+        </table>
+      </div>`;
+  }
   function liveDashCard(f, view, top, open) {
     const st = LIVE.state;
     if (!st) return `<div class="ds-card on" ${open}>${top('')}<div class="ds-body"><div class="ds-now"><i class="dot none"></i><span>${liveStatus()}</span></div></div></div>`;
@@ -7348,7 +7367,7 @@
   const numOf = (view, p) => { if (p.live) return p.live.state; const q = queueOf(view), ps = getSim(view).people[p.id]; return ps.step === null ? null : q && ps.step === q.pool ? 'wait' : isAhead(view, p) ? (q ? 'wait' : null) : `s${lineAt(view.flow, ps.step)}`; };
   const numsHtml = (list, one) => `<div class="ln tnum"><div class="ln-now">${list.slice(0, -1).map(x => one(x, true)).join('')}</div>${one(list[list.length - 1])}</div>`;
   const numIn = (f, [, label, n, ico, sub], unit) => `<span class="ln-t">${icon(ico)}${label}</span><b class="${n ? '' : 'zero'}">${n}${unit && n ? `<em>${f.skip.unit[n === 1 ? 0 : 1]}</em>` : ''}</b><small>${sub}</small>`;
-  const renderNums = view => numsHtml(leadNums(view), (x, unit) => { const on = taskUi(view.key).num === x[0]; return `<button class="ln-b ${{ won: 'won', with: 'side' }[x[0]] || ''} ${on ? 'sel' : ''}" data-num="${x[0]}" data-task="${view.key}" type="button" aria-pressed="${on}" title="Show who">${numIn(view.flow, x, unit)}</button>`; });
+  const renderNums = view => numsHtml(leadNums(view), (x, unit) => { const on = taskUi(view.key).num === x[0]; return `<button class="ln-b ${{ won: 'won', with: 'side' }[x[0]] || ''} ${on ? 'sel' : ''}" data-num="${x[0]}" data-task="${view.key}" type="button" aria-pressed="${on}" title="Show who">${numIn(view.flow, x, unit)}</button>`; }) + (view.data.live ? liveChannelsHtml() : '');      // 03-live-agent (piece T1): the channel table
   // The whole plan in two sentences
   function leadLine(f = leadF()) {
     const b = baseOf(f), B = BLK[b], root = rootOf(f), o = root.o, by = o.first, r = nextStep(f, root, 'r'), more = silentLine(f).slice(1), pl = x => `${A_WAY[x.o.first]} ${afterSay(x)}`, when = firstWhen(f);

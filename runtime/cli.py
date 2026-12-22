@@ -35,12 +35,18 @@ def _add_leads(sub):
     p.add_argument("--monitor", action="store_true", help="step 1 only: print the funnel and write data/<shop>/leads.json")
     p.add_argument("--all", action="store_true", help="list every lead that has not booked, not only the ones worked on")
     p.add_argument("--quiet", action="store_true", help="write leads.json without printing the tables")
+    p.add_argument("--by-source", action="store_true", help="with --monitor: print the channel table instead (leads, booked and "
+                                                            "rates per source, then per web source)")
+    p.add_argument("--signals", action="store_true", help="the history table: booking rates per signal over the leads that had "
+                                                          "not booked after one hour. Code only; writes nothing")
 
     def run(args):
-        if not args.monitor:
-            raise SystemExit("Only step 1 exists so far. Run: python -m runtime leads --monitor")
         from core import leads
-        return leads.monitor(load_shop(args.shop), show_all=args.all, quiet=args.quiet)
+        if args.signals:
+            return leads.print_signals(load_shop(args.shop))
+        if not (args.monitor or args.by_source):
+            raise SystemExit("Run: python -m runtime leads --monitor   (or --monitor --by-source, or --signals)")
+        return leads.monitor(load_shop(args.shop), show_all=args.all, quiet=args.quiet, by_source=args.by_source)
 
     p.set_defaults(func=run)
 

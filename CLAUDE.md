@@ -34,7 +34,7 @@ From this folder, with the virtual environment (`python3 -m venv .venv && .venv/
 ```
 .venv/bin/python -m runtime snapshot            # the hand-run pull into data/<shop>/snapshot.sqlite (about 25 minutes; --resume, --only a,b, --list)
 .venv/bin/python -m runtime check               # compare the snapshot with the data inventory (counts only)
-.venv/bin/python -m runtime leads --monitor     # lead funnel and open leads by state; writes data/<shop>/leads.json
+.venv/bin/python -m runtime leads --monitor     # lead funnel and open leads by state; writes data/<shop>/leads.json (--by-source: the channel table; leads --signals: booking rates per signal)
 .venv/bin/python -m runtime plan                # queue one draft per due lead and print counts; --dry-run writes nothing
 .venv/bin/python -m runtime write               # the model writes the waiting drafts (needs the key saved in the page); --dry-run calls nothing
 .venv/bin/python -m runtime tags                # lead tags, counts only. --propose: tag list from 200 threads; --approve; --run: tag the leads; --review: 30 to check (--dry-run calls nothing)
@@ -57,7 +57,7 @@ knowledge/    knowledge that is not about one shop; index and loading table in k
 runtime/      the single command line. A new command = one `_add_<name>` function in cli.py, listed in COMMANDS
 core/         code
   shop.py, db.py, queries.py, snapshot.py, check.py    shop config, the Redshift door, the pull
-  leads.py      lead definitions, states, funnel (reads the snapshot only)
+  leads.py      lead definitions, states, funnel, the channel table and the history table (reads the snapshot only)
   content.py    loads the shop's playbook, rules and templates
   catalog.py    loads the shop's services.yaml: a service's length, who may perform it, its price (`get_service_prices`)
   guardrails.py every guardrail
@@ -73,6 +73,7 @@ core/         code
   knowledge.py  which knowledge entries a model call loads, rules part only
   tools.py      the read tools of plan 1.5 as code: lead card as a token, open slots, shop rules, memory
   writer.py     `write`: the model writes or rewrites a waiting draft; checks the answer; logs every call
+  textclean.py  `clean_message`: web code, quoted old email and signature lines removed from a message before it is read for tags
   tags.py       `tags`: the tag list from sampled threads, tagging of leads, the review file; drops sensitive tags
   conversation.py  the agent's side of a conversation: one incoming message, live tags, the reply call and its actions (reply, book, hand off, opt-out, declined), every reply checked before it is delivered
   simulator.py  `simulate`: the customer simulator, its personas, each lead's own clock, `--auto-approve`, `--reset`
