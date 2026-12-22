@@ -1,0 +1,9 @@
+# Real customer data and local state. Never commit, publish or copy elsewhere.
+data/*
+!data/.gitignore
+state/
+outbox/
+reports/
+.venv/
+__pycache__/
+*.pyc

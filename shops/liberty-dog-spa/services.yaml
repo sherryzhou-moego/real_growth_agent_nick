@@ -1,0 +1,192 @@
+# Liberty Dog Spa: service catalog, quoting facts and first-visit demand.
+# Shop content, not customer data: catalog rows and counts only.
+#
+# Sources
+#   catalog, counts : data/liberty-dog-spa/snapshot.sqlite, pulled 2026-12-22 17:43 to 18:10 UTC
+#   website         : https://www.libertydogspa.com/dog-spa-menu, read 2026-12-22
+# Method and every number: ../../docs/services-research.md
+# The numbers here are a hand-made summary of that snapshot. After a new pull, re-run the
+# research queries before relying on `sales` and `first_visit`.
+
+source:
+  snapshot_pulled_utc: "2026-12-22T17:43:00Z"
+  website_read: "2026-12-22"
+  sales_window: {from: "2025-12-22", to: "2026-12-21"}      # finished appointments only
+  first_visit_window: {from: "2026-07-17", to: "2026-12-22"} # leads created in this window
+
+# The snapshot table `services` has no category column. `kind` is ours:
+# groom, bath, nails (bookable on their own) and addon.
+catalog_filter: "services.status_name = 'Normal' (28 of 292 rows; 253 Inactive and 11 Delete are left out)"
+
+# Price depends on one thing: the dog's weight. Bands are the website's.
+# (The snapshot text for Medium Liberty Bath says 25-50 lbs; the website and the groom say 25-49.)
+size_tiers:
+  - {tier: S,   label: Small,   min_lbs: 0,   max_lbs: 24}
+  - {tier: M,   label: Medium,  min_lbs: 25,  max_lbs: 49}
+  - {tier: L,   label: Large,   min_lbs: 50,  max_lbs: 74}
+  - {tier: XL,  label: XLarge,  min_lbs: 75,  max_lbs: 99}
+  - {tier: XXL, label: XXLarge, min_lbs: 100, max_lbs: null}
+
+# Service families: what a customer asks for. A lookup needs family + weight.
+families:
+  groom:
+    name: Liberty Groom
+    includes: [full haircut, bath, blow dry, brush out, nail grind, ear cleaning]
+    priced_by: weight
+  bath:
+    name: Liberty Bath
+    includes: [bath, blow dry, brush out, nail grind, ear cleaning]
+    excludes: [haircut]
+    priced_by: weight
+    note: "The website says 'nails clipping' where the booking system says 'nail grind'."
+  nails:
+    name: Nail services
+    priced_by: flat
+    note: "Website: all nail trims must be booked online."
+
+# price in USD, duration in minutes. `sold_12m` = booked-service rows on finished appointments in sales_window.
+services:
+  - {id: 1406831, key: groom_s,   family: groom, tier: S,   name: Small Liberty Groom,  price: 80,  duration: 90,  sold_12m: 3272}
+  - {id: 1406833, key: groom_m,   family: groom, tier: M,   name: Medium Liberty Groom, price: 100, duration: 120, sold_12m: 1284}
+  - {id: 1406847, key: groom_l,   family: groom, tier: L,   name: Large Liberty Groom,  price: 125, duration: 120, sold_12m: 632}
+  - {id: 1406850, key: groom_xl,  family: groom, tier: XL,  name: XL Liberty Groom,     price: 150, duration: 180, sold_12m: 223}
+  - {id: 1406852, key: groom_xxl, family: groom, tier: XXL, name: XXL Liberty Groom,    price: 180, duration: 180, sold_12m: 66}
+  - {id: 1406759, key: bath_s,    family: bath,  tier: S,   name: Small Liberty Bath,   price: 45,  duration: 60,  sold_12m: 648}
+  - {id: 1406766, key: bath_m,    family: bath,  tier: M,   name: Medium Liberty Bath,  price: 55,  duration: 60,  sold_12m: 712}
+  - {id: 1406767, key: bath_l,    family: bath,  tier: L,   name: Large Liberty Bath,   price: 70,  duration: 90,  sold_12m: 816}
+  - {id: 1406778, key: bath_xl,   family: bath,  tier: XL,  name: XL Liberty Bath,      price: 90,  duration: 120, sold_12m: 297}
+  - {id: 1406779, key: bath_xxl,  family: bath,  tier: XXL, name: XXL Liberty Bath,     price: 120, duration: 120, sold_12m: 127}
+  - id: 1406861
+    key: nail_trim
+    family: nails
+    tier: null
+    name: Nail Clip or Grind
+    price: 20
+    duration: 20
+    sold_12m: 1199
+    includes: [nail clip or nail grind, customer's choice]
+  - id: 1406864
+    key: pawdicure
+    family: nails
+    tier: null
+    name: Pawdicure
+    price: 25
+    duration: 20
+    sold_12m: 229
+    includes: [nail clip and grind, ear cleaning, paw pad cream]
+
+# Add-ons. All add 0 minutes in the system except Biohazard (30).
+# `with`: families it was actually sold with in sales_window. `offer`:
+#   customer = a customer can ask for it; the agent may mention and quote it
+#   staff    = decided by the groomer on the day; the agent never adds or promises it
+#   fee      = a charge or accounting line; never offered
+# `on_website`: listed on the public menu page.
+addons:
+  - {id: 1426850, key: liberty_deluxe, name: Liberty Deluxe, price: 10, offer: customer, with: [groom, bath], on_website: true, sold_12m: 1585,
+     includes: [teeth brushing, paw pad cream, blueberry facial], note: "Only with a groom or bath; not sold on its own."}
+  - {id: 1426863, key: deshed, name: De-Shed Treatment, price: 10, offer: customer, with: [bath, groom], on_website: true, sold_12m: 730,
+     includes: [pre-blowout, de-shed shampoo, de-shed conditioner], note: "Assumed to be the website's 'Furminator' ($10 + bath price); same price, name differs."}
+  - {id: 1812599, key: teeth_brushing, name: Teeth Brushing, price: 5, offer: customer, with: [groom, bath, nails], on_website: false, sold_12m: 549,
+     includes: [teeth brushing, breath spray]}
+  - {id: 1610311, key: trim_paws, name: Trim - Paw Pads / Feet, price: 10, offer: customer, with: [bath], on_website: false, sold_12m: 297,
+     includes: [paw pad shave and/or feet clean-up]}
+  - {id: 1610312, key: trim_sani, name: Trim - Sani Area, price: 10, offer: customer, with: [bath], on_website: false, sold_12m: 197}
+  - {id: 1610314, key: trim_face, name: Trim - Face Trim, price: 15, offer: customer, with: [bath], on_website: false, sold_12m: 137,
+     includes: [shape up or trim the face]}
+  - {id: 1610315, key: trim_booty_legs, name: Trim - Booty/Legs, price: 20, offer: customer, with: [bath], on_website: false, sold_12m: 128,
+     includes: [leg feathering and rear end trimmed up]}
+  - {id: 1610313, key: trim_visor, name: Trim - Visor, price: 5, offer: customer, with: [bath], on_website: false, sold_12m: 78,
+     includes: [trim above the eyes]}
+  - {id: 1426861, key: medicated_s_m, name: Small or Medium Medicated Chlorhexidine Bath, price: 10, offer: customer, with: [groom, bath], tiers: [S, M], on_website: true, sold_12m: 128,
+     note: "Antiseptic shampoo. Mention only if the customer raises a skin problem; never give medical advice."}
+  - {id: 1426851, key: medicated_l_xl, name: Large or XL Medicated Chlorhexidine Bath, price: 20, offer: customer, with: [groom, bath], tiers: [L, XL, XXL], on_website: true, sold_12m: 81,
+     note: "As above. The name says Large or XL; whether XXL uses it is not stated."}
+  - {id: 1499120, key: flea_tick, name: Flea & Tick Shampoo Treatment, price: 20, offer: staff, with: [groom, bath], on_website: false, sold_12m: 45}
+  - {id: 1499119, key: deskunk, name: De-Skunk Shampoo Treatment, price: 20, offer: customer, with: [bath], on_website: false, sold_12m: 16}
+  - {id: 1346464, key: dematting_fee, name: De-Matting FEE, price: 40, offer: staff, with: [groom], on_website: false, sold_12m: 4}
+  - {id: 1346458, key: biohazard, name: Biohazard, price: 20, duration: 30, offer: staff, with: [], on_website: false, sold_12m: 0,
+     includes: [clean-up, multiple baths]}
+  - {id: 1346478, key: no_show_fee, name: NO CALL NO SHOW FEE, price: 25, offer: fee, with: [], on_website: false, sold_12m: 1}
+  - {id: 1346484, key: prepay_deposit, name: Customer Prepay, price: -25, offer: fee, with: [], on_website: false, sold_12m: 0,
+     note: "A -25 line named 'PrePay Deposit'. Whether a deposit is required to book is not in the data."}
+
+# Facts the quoting rule can rest on.
+quoting:
+  price_depends_on: [weight]
+  price_does_not_depend_on: [breed, coat, groomer, day of week]   # none of these moves the paid price in the data
+  paid_at_list_since_2026_05: {rows: 6110, at_list: 5995, below: 92, zero: 21, above: 2}   # groom, bath, nails rows
+  tier_matches_pet_weight: {rows_with_weight: 7892, in_band: 7746}                           # 98%
+  price_change: "List prices rose between 2026-02 and 2026-04. Rows below list fell from 98% (2026-01) to 3% (2026-05). Never quote a pre-2026-05 price."
+  website_pricing_notice: "Prices are based on time, coat condition, breed and individual care needs. Extra time for matting, breed-specific cuts, behaviour or comfort accommodations may add charges."
+  say_when_quoting: "Quote the listed price for the weight band as 'from $X'; add that matting, behaviour or special cuts can add to it on the day."
+  borderline_weight: "A dog within about 3 lbs of a band edge: quote both bands and say the shop confirms at drop-off."
+  unknown_weight: "Ask for the weight. If the customer does not know, give the range for the family ($80 to $180 groom, $45 to $120 bath) and do not book a tier."
+
+# What the agent needs to learn from a lead, in order. Stop as soon as service and tier are known.
+intake_questions:
+  - {key: weight, ask: "About how much does the dog weigh?", needed_for: price and duration, required: true}
+  - {key: haircut_or_bath, ask: "A full haircut, or a bath and brush-out with no haircut? Or only nails?", needed_for: service family, required: true}
+  - {key: breed, ask: "What breed?", needed_for: "a default guess when the customer is unsure (see first_visit.by_coat_group); not for price", required: false}
+  - {key: coat_condition, ask: "Any matting or tangles? When was the last groom?", needed_for: "the 'may cost more' warning and a hand-off note; no fixed price", required: false}
+  - {key: number_of_dogs, ask: "One dog or more?", needed_for: "one service per dog; 12% of appointments have 2 or more dogs", required: false}
+
+# Coat groups: our own keyword grouping of the free-text breed field (444 spellings).
+# Used only to guess the likely family and to give simulated customers a plausible wish.
+coat_groups:
+  curly:  {label: "poodle mix or curly coat", examples: [goldendoodle, bernedoodle, cockapoo, cavapoo, maltipoo, poodle, bichon]}
+  long:   {label: "long or silky coat", examples: [shih tzu, maltese, yorkie, havanese, pomeranian, schnauzer, cavalier, wheaten]}
+  double: {label: "double coat or heavy shedder", examples: [golden retriever, german shepherd, husky, australian shepherd, bernese, corgi]}
+  short:  {label: "short or smooth coat", examples: [labrador, pit bull, boxer, beagle, french bulldog, chihuahua, dachshund]}
+  other:  {label: "other or unclear mix", examples: []}
+
+# What new leads booked on their first appointment (any status, cancelled included).
+# Unit: one pet on one first appointment. 346 leads, 361 pets. Leads = created from online
+# booking (ob) or intake form (if) since 2026-07-17, merged records followed.
+# For the simulator: draw the family from by_coat_group (or by_weight when the breed is unknown),
+# then the tier from the dog's weight, then add-ons from addon_rate.
+first_visit:
+  pets: 361
+  all:           {groom: 200, bath: 123, nails: 38}
+  by_source:
+    ob:          {groom: 172, bath: 103, nails: 38}
+    if:          {groom: 28,  bath: 20,  nails: 0}
+  by_coat_group:
+    curly:       {groom: 97, bath: 18, nails: 4}
+    long:        {groom: 57, bath: 5,  nails: 2}
+    double:      {groom: 30, bath: 46, nails: 6}
+    short:       {groom: 8,  bath: 47, nails: 24}
+    other:       {groom: 8,  bath: 7,  nails: 2}
+  by_weight:
+    S:           {groom: 120, bath: 22, nails: 16}
+    M:           {groom: 26,  bath: 32, nails: 4}
+    L:           {groom: 21,  bath: 39, nails: 16}
+    XL:          {groom: 9,   bath: 16, nails: 0}
+    XXL:         {groom: 4,   bath: 0,  nails: 2}
+    unknown:     {groom: 20,  bath: 14, nails: 0}
+  addon_rate:                      # share of first-visit pets with at least one add-on
+    groom: {with_addon: 89, of: 200}
+    bath:  {with_addon: 72, of: 123}
+    nails: {with_addon: 6,  of: 38}
+  top_addons:                      # pets with that add-on, of the family total above
+    groom: {teeth_brushing: 40, liberty_deluxe: 38, deshed: 7, flea_tick: 6}
+    bath:  {deshed: 20, liberty_deluxe: 18, trim_paws: 18, teeth_brushing: 14, trim_sani: 12, trim_visor: 6}
+  median_total_per_pet: {groom: 85, bath: 70, nails: 20}
+
+# Who performs what (2026-06-22 to 2026-12-21, finished appointments). By role; staff ids in the research doc.
+staff_rules:
+  - {role: Groomer, active: 9, does: [groom, bath, addons], rarely: [nails], note: "Every groomer did every size of groom. All 2,776 grooms were done by groomers."}
+  - {role: Bather,  active: 3, does: [bath, nails, addons], never: [groom], note: "No bather did a groom. One bather does most baths; the other two do almost only nails."}
+booking_rule: "A groom must go to a Groomer. A bath can go to a Groomer or the bathing Bather. Nail services go to a Bather."
+
+# Asked by customers, not answerable from the data: the agent says the shop will confirm, or hands off.
+unknown:
+  - vaccination or paperwork requirements
+  - puppy first-groom rules, age limits, senior or anxious dogs
+  - cats and other animals (no cat service in the catalog)
+  - breed-specific or show cuts, hand stripping, hand scissoring
+  - how much matting costs before the groomer sees the dog (only a $40 fee line, used 4 times in 12 months)
+  - whether a deposit or prepayment is required, cancellation and no-show policy (only a $25 fee line)
+  - discounts, packages, memberships, multi-dog pricing (none in the catalog)
+  - pick-up time, whether the dog waits in a kennel, express service
+  - tipping, payment methods
+  - which products are used, allergies, medical questions

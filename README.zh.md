@@ -1,0 +1,76 @@
+# growth-agent-runtime
+
+我们自己搭的 Growth Agent，只供自己测试。范围：只做一个 Autopilot，新线索跟进。它基于一家店真实数据的本地快照工作，快照是手动从 Redshift 拉一次得到的。**它不会联系任何真实的人**：项目里没有任何短信、邮件或电话的代码。英文版是 `README.md`（以英文版为准）。
+
+方案：`docs/plan.md`。开发用的店：Liberty Dog Spa。
+
+## 这个文件夹里有什么
+
+项目需要的东西都在这里，可以整个交出去。
+
+| 文件夹 | 放什么 |
+|---|---|
+| `docs/` | 关于项目的文档：方案（`plan.md`）、方案评审、服务调研、数据盘点，以及各搭建会话的交接记录（`handover/`）。每份都有中文版 `.zh.md` |
+| `knowledge/` | 不属于某一家店的知识。规则和候选清单见 `knowledge/README.md`。目前还没有条目 |
+| `shops/<shop>/` | 一家店的内容：id、规则、服务和价格 |
+| `runtime/`、`core/`、`tests/` | 命令行、代码、测试 |
+| `web/` | 本地页面。永不发布 |
+| `data/` | 真实客户数据。只在本地 |
+
+它从外面用到的只有 `../tools/rsq.sh`，即只读的 Redshift 脚本，而且只有 `snapshot` 需要它。
+
+## 现在有什么（方案中的第 1 块）
+
+| 部分 | 作用 |
+|---|---|
+| 店铺配置 | `shops/liberty-dog-spa/shop.yaml` 存这家店的 `company_id`、`business_id` 和时区 |
+| Redshift 封装 | `core/db.py`，访问 Redshift 的唯一入口。只放行单条 `SELECT`；公司范围取自店铺配置，调用方不能传 |
+| `snapshot` | 手动运行的拉取命令。把这家店的 29 张表写进 `data/liberty-dog-spa/snapshot.sqlite`，并记下每张表的拉取时间 |
+| `check` | 把快照的行数和数据清单里的数字对比，并解释差异 |
+| `leads --monitor` | 只读快照（不联网）。打印线索漏斗和每个未预约线索的状态，并把同样的内容以结构化数据写到 `data/liberty-dog-spa/leads.json`，供页面读取 |
+| 页面 | `web/index.html`：本地页面，复制自 Nick 的 demo `01-main`（第 2a、2b 块）。只在本地，永不发布。改了什么见 `web/live-agent-notes.md` |
+| 测试 | 19 个测试：只允许 SELECT、公司范围、线索定义 |
+
+这一块不调用任何模型。没有任何东西会自动从 Redshift 拉数据：想看更新的数据，就再手动运行一次 `snapshot`。
+
+## 怎么运行
+
+在本文件夹下：
+
+```
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # 只需第一次
+.venv/bin/python -m runtime snapshot
+.venv/bin/python -m runtime check
+.venv/bin/python -m runtime leads --monitor
+.venv/bin/python -m unittest discover -s tests
+```
+
+- `snapshot` 大约要 25 分钟。它先生成一个新文件，所有表都成功后才替换旧文件，所以中途失败不会破坏上一次的快照。失败后用 `snapshot --resume` 只拉还缺的表。
+- `snapshot --only customers,pets` 只刷新指定的表。`snapshot --list` 列出表名。
+- 如果报 SSO 或 token 错误，先运行 `aws sso login --profile moego` 再重试。
+- `leads --monitor --all` 列出所有未预约的线索，而不只是 agent 会跟进的那些。线索只显示 id。
+
+## 本地数据是真实数据
+
+`data/` 里有真实的客户姓名、电话、邮箱和消息内容。不要发布、不要复制到别处、不要把其中的行粘贴到任何地方。Git 已忽略它。
+
+## 谁算线索
+
+定义集中放在一个地方：`core/leads.py` 的开头。
+
+| 术语 | 含义 |
+|---|---|
+| 线索 | 2026-07-17 以后通过在线预约、登记表、电话或短信创建的记录，不管它现在是什么类型。已删除的记录不算 |
+| 已预约 | 至少有一个真实预约，任何状态都算（取消的也算）。被合并到别的记录的，跟到合并后的记录 |
+| 状态 | 未联系、已联系未回复、已回复未预约、已预约。“已退订”和“已转人工”是为以后的对话记录预留的 |
+| 会跟进 | 未预约，来自在线预约或登记表，最近 30 天内创建，仍是线索记录，并且没有别的同手机号记录已有预约 |
+| 同意情况 | “explicit”（允许营销短信且有同意记录）、“flag only”（允许，但没有同意记录）、“none”（不能发短信） |
+
+## 怎么看 `check` 的输出
+
+| 结论 | 含义 |
+|---|---|
+| MATCH | 和清单里的数字一致 |
+| DRIFT | 相差在 1% 以内（至少 3 行）：正常的每日变动 |
+| EXPLAINED | 超出这个范围，但有已知原因，原因打印在表格下方 |
+| DIFFERENT | 超出这个范围且没有已知原因：需要查一下 |

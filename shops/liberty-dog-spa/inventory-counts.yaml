@@ -1,0 +1,36 @@
+# Numbers from docs/nick-data-inventory.md, for `python -m runtime check`.
+# `tables`: expected row count of a snapshot table. `checks`: a count computed on the snapshot.
+# Default tolerance is 1% (at least 3 rows). Add `note` when a difference has a known reason.
+inventory_date: 2026-12-22
+tables:
+  business: {expected: 1}
+  business_hours: {expected: 1}
+  staff: {expected: 40}
+  services: {expected: 292}
+  customers: {expected: 7695}
+  contacts: {expected: 8975}
+  notification_configs: {expected: 7199}
+  business_customers: {expected: 6624}
+  pets: {expected: 11087}
+  appointments: {expected: 67691}
+  appointment_pet_services: {expected: 113327}
+  lead_attribution: {expected: 499}
+  intake_forms: {expected: 106}
+  booking_requests: {expected: 15590}
+  abandoned_bookings: {expected: 30334}
+  staff_working_hours_legacy: {expected: 40}
+  staff_override_dates_legacy: {expected: 693}
+  staff_availability: {expected: 23}
+  messages:
+    expected: 247000
+    tolerance_pct: 2
+    note: "the inventory figure is rounded ('about 247,000') and came from the live table; the snapshot reads the warehouse copy, which is far faster"
+  calls: {expected: 846}
+  message_threads:
+    expected: 4413
+    note: "the source repeats 47 thread ids (4,414 rows, 4,366 ids); the snapshot keeps the newest row per id"
+  marketing_emails: {expected: 55}
+  orders: {expected: 61958}
+  payments: {expected: 55655}
+  refunds: {expected: 73}
+checks: []

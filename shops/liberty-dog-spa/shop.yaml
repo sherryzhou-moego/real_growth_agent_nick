@@ -1,0 +1,10 @@
+# Shop identity. The Redshift wrapper takes the company scope from this file
+# and from nowhere else: no caller and no model can pass or change these ids.
+slug: liberty-dog-spa
+name: Liberty Dog Spa
+company_id: 114938
+business_id: 115387
+timezone: America/Chicago
+# Past message text in model calls stays off until the user turns it on
+# (plan section 2). Nothing reads this before piece 5, the first piece with model calls.
+use_message_text: false
