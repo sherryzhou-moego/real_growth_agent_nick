@@ -12,14 +12,14 @@ Everything the project needs is here, so the folder can be handed over as one pi
 |---|---|
 | `docs/` | Documents about the project: the plan (`plan.md`), its review, the services research, the data inventory, and the build sessions' hand-over notes (`handover/`). Each has a Chinese twin, `.zh.md` |
 | `knowledge/` | Knowledge that is not about one shop. Rules and the list of candidates: `knowledge/README.md`. Five entries |
-| `shops/<shop>/` | One shop's content: ids, rules, services and prices |
+| `shops/<shop>/` | One shop's content: ids, rules, the playbook, services and prices |
 | `runtime/`, `core/`, `tests/` | The command line, the code, the tests |
 | `web/` | The local page. Never published |
 | `data/` | Real customer data. Local only |
 
 The only thing it uses from outside is `../tools/rsq.sh`, the read-only Redshift script, and only `snapshot` needs it.
 
-## What exists now (pieces 1, 2a and 2b of the plan)
+## What exists now (pieces 1, 2a, 2b and 3a of the plan)
 
 | Part | What it does |
 |---|---|
@@ -28,9 +28,13 @@ The only thing it uses from outside is `../tools/rsq.sh`, the read-only Redshift
 | `snapshot` | The hand-run pull. Writes 29 tables for the shop into `data/liberty-dog-spa/snapshot.sqlite`, with the time each table was pulled |
 | `check` | Compares the snapshot's row counts with the numbers in the data inventory and explains the differences |
 | `leads --monitor` | Reads the snapshot only (no network). Prints the lead funnel and the state of every lead that has not booked, and writes the same as structured data to `data/liberty-dog-spa/leads.json` for the page |
-| `serve` | The local server for the page, on 127.0.0.1 only. It rebuilds `leads.json` and `data/liberty-dog-spa/state.json` from the snapshot, then serves `web/` and the page's data. Read-only: it sends nothing and writes nothing else |
+| Shop content (3a) | `shops/liberty-dog-spa/playbooks/new-lead.yaml` (steps, timing, channels), `rules.yaml` (send hours, who is skipped, hand-off rules) and three wording fields in `shop.yaml`. Values not yet confirmed by the shop are marked `DEFAULT` |
+| Guardrails (3a) | `core/guardrails.py`: consent, opt-out, skip, one message per step, send hours. Code only: no rule file and no model can switch one off |
+| Ledger (3a) | `data/liberty-dog-spa/state.sqlite`: the approval queue, opt-outs and other lead events, what the guardrails blocked. Every row is marked `real`, `simulated` or `typed` |
+| `plan` (3a) | Works out each lead's next step, runs the guardrails, and queues one draft for every lead that is due. Prints what was queued and what each guardrail blocked, as counts. **A draft is a row in a local file: nothing is sent** |
+| `serve` | The local server for the page, on 127.0.0.1 only. It rebuilds `leads.json`, runs `plan`, writes `data/liberty-dog-spa/state.json`, then serves `web/` and the page's data. It answers read requests only and sends nothing |
 | Page | `web/index.html`: the local page, copied from the Nick demo `01-main`. Local only, never published. It shows the real leads the agent works on, their states and counts, and the date the data is from. What was changed: `web/live-agent-notes.md` |
-| Tests | 32 tests: the SELECT-only rule, the company scope, the lead definitions, the page's data (`state.json`) and the local server |
+| Tests | 84 tests: the SELECT-only rule, the company scope, the lead definitions, the page's data (`state.json`), the local server, every guardrail (allowed and blocked), the ledger and the plan |
 
 No model is called in these pieces. Nothing pulls from Redshift on its own: to see newer data, run `snapshot` again by hand.
 
@@ -43,6 +47,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # first tim
 .venv/bin/python -m runtime snapshot
 .venv/bin/python -m runtime check
 .venv/bin/python -m runtime leads --monitor
+.venv/bin/python -m runtime plan
 .venv/bin/python -m runtime serve
 .venv/bin/python -m unittest discover -s tests
 ```
@@ -51,6 +56,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # first tim
 - `snapshot --only customers,pets` refreshes some tables. `snapshot --list` shows the table names.
 - If it fails with an SSO or token error, run `aws sso login --profile moego` and try again.
 - `leads --monitor --all` lists every lead that has not booked, not only the ones the agent works on. Leads are shown by id only.
+- `plan --dry-run` shows what `plan` would queue and writes nothing. Running `plan` twice queues nothing new. The wording of a draft is a fixed placeholder for now (`shops/liberty-dog-spa/playbooks/new-lead-templates.yaml`); the model writes the real text in a later piece.
 
 ## The page
 
@@ -62,10 +68,13 @@ Start it with `.venv/bin/python -m runtime serve` and open `http://127.0.0.1:877
 | Dashboard: all leads since 2026-07-17, how many booked, how many the agent works on | Real rows |
 | Autopilot, New lead follow-up: the leads the agent works on, by state | Real rows |
 | A lead's drawer: pet, when and how the lead came in, state, whether it can be texted, the messages so far | Real rows |
+| "Planned" in the lead list and the drawer: the next step, and its draft when the step is due, marked "Draft · simulated · not sent" | The ledger (`plan`) |
+| "No message" with the reason, for a lead a guardrail blocks (no permission to text, opted out) | The guardrails |
+| The Done tab and the "Opted out" number: leads closed without a booking | Real rows for a real STOP reply; marked "simulated" or "typed" otherwise |
 
 - The page shows the owner's first name, the pet's name and breed, and message text. It never shows a last name, a phone or an email; phone numbers and email addresses inside a message are replaced with `[phone]` and `[email]`.
 - The page asks the server for changes every 3 seconds, so a new `state.json` shows up without a reload. It shows newer shop data only after a new hand-run `snapshot` and a restart of `serve`.
-- Every record is marked `real`. Nothing has been sent and nothing is drafted yet: that starts with piece 3a.
+- Leads, their messages and every count are marked `real`. The agent's drafts are marked `simulated` and are kept out of the real counts. Nothing has been sent. Approving, editing and rejecting a draft comes with piece 3b.
 - Still the demo's own content: Memory, the Ask chat, the task's steps and Settings, and "Passed on to you" on the Dashboard.
 
 ## The local data is real
@@ -80,9 +89,9 @@ Definitions are kept in one place, the top of `core/leads.py`.
 |---|---|
 | Lead | A record created from online booking, an intake form, a call or a text since 2026-07-17, whatever its type is now. Deleted records are left out |
 | Booked | Has at least one real appointment, of any status (a cancelled one counts). A record merged into another is followed |
-| State | Not contacted, contacted with no reply, replied but not booked, booked. Opted out and handed off exist for the later conversation log |
+| State | Not contacted, contacted with no reply, replied but not booked, booked, not interested ("declined"), opted out, handed off. A real STOP reply gives "opted out"; the other closed states come from the simulated conversations of later pieces |
 | Worked on | Not booked, from online booking or an intake form, created in the last 30 days, still a lead record, and no other record with the same phone has an appointment |
-| Consent | "explicit" (marketing texts allowed and consent recorded), "flag only" (allowed, no consent record) or "none" (cannot be texted) |
+| Consent | "explicit" (marketing texts allowed and consent recorded), "flag only" (allowed, no consent record) or "none" (cannot be texted). Without permission no call, text or email is drafted |
 
 ## Reading the `check` output
 

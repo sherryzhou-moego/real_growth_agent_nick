@@ -2934,16 +2934,54 @@
         ['Came in', `${day(l.created_local)} · ${l.age_days === 0 ? 'today' : `${l.age_days} day${l.age_days === 1 ? '' : 's'} ago`}`],
         ['Source', esc(l.source_label)],
         ...(l.abandon_label ? [['Left booking at', esc(l.abandon_label)]] : []),
-        ['State', esc(l.state_label)],
+        ['State', esc(l.shown_state_label) + (l.shown_state_origin === 'real' ? '' : ` · ${esc(l.shown_state_origin)}`)],
         ['Texting', esc(l.consent_label)],
         ['Email', l.email_allowed ? 'Allowed' : 'Not allowed, or no address'],
         ['Your team', l.staff_texts ? `${l.staff_texts} text${l.staff_texts === 1 ? '' : 's'}${l.hours_to_first_staff_text === null ? '' : ` · first one after ${l.hours_to_first_staff_text} hours`}` : 'No text yet'],
         ['Origin', `${esc(l.origin)} · snapshot`]
       ];
+      // 03-live-agent (piece 3a): the planned step and its draft come from the ledger (state.json: lead.plan).
+      const pl = l.plan, done = LIVE_DONE[l.shown_state] || null;
+      const next = !pl || done ? null : pl.status === 'queued' ? nx(pl.message.send.at_min, `${esc(pl.step_label)} · draft`)
+        : pl.status === 'scheduled' ? nx(pl.send.at_min, esc(pl.step_label)) : null;
       return { id: l.id, first, owner: first, pet: pets.length ? pets.join(', ') : 'no pet on file', live: l, info,
-        tags: l.can_text ? [] : ['Cannot be texted'], pref: 'Text', step: 1, talk: l.state === 'replied_not_booked',
+        tags: l.can_text ? [] : ['Cannot be texted'], pref: 'Text', step: done ? null : 1, done, next, talk: l.shown_state === 'replied_not_booked',
         hist: l.events.map(e => ({ t: e.at_min, e: liveEntry(l, e) })) };
     });
+  }
+  // 03-live-agent (piece 3a): leads closed without a booking sit on the Done tab. Not OUTCOME.team: that one opens the demo's hand-off flow.
+  const LIVE_DONE = { opted_out: { label: 'Opted out', tone: 'red' }, handed_off: { label: 'Handed off', tone: 'amber' }, declined: { label: 'Not interested', tone: 'grey' }, booked: { label: 'Booked', tone: 'green' } };
+  const LIVE_TONE = { replied_not_booked: 'talking', opted_out: 'danger', handed_off: 'amber' };
+  // Why no message is planned, in words (plan.blocked comes from the guardrails).
+  const liveWhy = pl => (pl.blocked.length ? pl.blocked.map(b => esc(b.label)).join(' · ') : esc(pl.status_label));
+  const LIVE_BLOCK = { consent: 'no permission', opt_out: 'opted out', skip: 'skipped', step: 'no step left', hours: 'outside hours' };
+  // What the list's Next column says for a real lead.
+  function liveNext(p, now) {
+    const pl = p.live.plan;
+    if (!pl) return '';
+    if (pl.status === 'queued') return `Planned: ${esc(pl.step_label)} · draft`;
+    if (pl.status === 'scheduled') { const w = fmtNext(pl.send.at_min, now); return `${esc(pl.step_label)}${w ? ` · ${w}` : ''}`; }
+    if (pl.status === 'blocked') return `No message · ${LIVE_BLOCK[pl.blocked[0] && pl.blocked[0].guardrail] || 'blocked'}`;      // the drawer gives the full reason
+    return esc(pl.status_label);
+  }
+  // The drawer's "Planned" line for a real lead: the draft as a bubble, or why there is none. Nothing here is sent.
+  function livePlanHtml(p, now) {
+    const pl = p.live.plan;
+    if (!pl) return '';
+    const line = (when, what, body) => `
+            <li class="tl-item plan">
+              <span class="tl-ico"></span>
+              <div class="tl-main"><div class="tl-top"><span class="tl-text"><span class="tl-when tnum">${when}</span><span class="tl-what">${what}</span></span></div>${body ? `<div class="tl-body">${body}</div>` : ''}</div>
+            </li>`;
+    const day = t => `${dowOf(t)} ${fmtHM(t)}`;
+    if (pl.message && (pl.status === 'queued' || pl.status === 'rejected')) {
+      const m = pl.message, word = m.status === 'draft' ? 'Draft' : cap(m.status);
+      return line(`Planned · ${day(m.send.at_min)}`, `${esc(m.step_label)} · waiting for your approval`,
+        `<div class="sms-bubble ai${m.channel === 'email' ? ' mail' : ''}"><span class="sms-ts">Growth Agent · ${esc(m.channel)} · ${word} · ${esc(m.origin)} · not sent</span><span>${esc(m.text)}</span></div>
+         <div class="tl-notes"><span class="sms-ts">About this draft</span><span>${esc(m.consent_label)}</span><span>${m.written_by === 'template' ? 'Placeholder wording from a fixed template; the agent writes its own from a later version' : 'Written by the agent'}</span></div>`);
+    }
+    if (pl.status === 'scheduled') return line(`Planned · ${pl.send.at_min > now ? day(pl.send.at_min) : ''}`, `${esc(pl.step_label)} · not due yet, no draft`, '');
+    return line('No message planned', liveWhy(pl), '');
   }
   function liveApply(st) {
     LIVE.state = st;
@@ -2952,7 +2990,7 @@
     state.sim.now = st.clock.now_min;
     if (state.drawer && state.drawer.key === LIVE_KEY && !LIVE.data.people.some(p => p.id === state.drawer.who)) state.drawer = null;
     const ui = state.taskUi[LIVE_KEY];
-    if (ui && ui.num && ui.num !== 'won' && !st.task.by_state[ui.num]) ui.num = null;
+    if (ui && ui.num && ui.num !== 'won' && !st.task.by_state[ui.num] && !(st.task.closed_by_state || {})[ui.num]) ui.num = null;
     render();
   }
   async function livePoll() {
@@ -2970,10 +3008,13 @@
   const liveStatus = () => (LIVE.error ? (LIVE.state ? `Server not answering · showing data as of ${LIVE.state.as_of.label}` : 'No data · start it with: python -m runtime serve')
     : LIVE.state ? `Real data as of ${LIVE.state.as_of.label} (shop time)` : 'Loading real data…');
   const LIVE_NUMS = [['not_contacted', 'lead', 'No text from your team yet'], ['contacted_no_reply', 'text', 'Your team texted, no answer'], ['replied_not_booked', 'text', 'The lead wrote back']];
+  // 03-live-agent (piece 3a): closed without a booking. Shown only when there is at least one (real states; see the Done tab).
+  const LIVE_CLOSED_NUMS = [['declined', 'lead', 'Said they are not interested'], ['opted_out', 'lead', 'Asked to stop: nothing more is written'], ['handed_off', 'lead', 'Passed to a person']];
   // The numbers on top of the lead task: the real leads by state, then what the agent has booked (nothing yet).
   function liveNums(view) {
-    const t = LIVE.state ? LIVE.state.task : { by_state: {}, state_labels: {} };
+    const t = LIVE.state ? LIVE.state.task : { by_state: {}, state_labels: {} }, closed = t.closed_by_state || {};
     return [...LIVE_NUMS.map(([id, ico, sub]) => [id, t.state_labels[id] || id, t.by_state[id] || 0, ico, sub]),
+      ...LIVE_CLOSED_NUMS.filter(([id]) => closed[id]).map(([id, ico, sub]) => [id, t.state_labels[id] || id, closed[id], ico, sub]),
       ['won', 'Booked by the agent', 0, 'booked', 'Nothing has been sent']];
   }
   function liveDashCard(f, view, top, open) {
@@ -2989,7 +3030,7 @@
             <div class="ds-bar" aria-hidden="true">${segs.map(([k, n]) => `<i class="${k}" style="flex-grow:${n}"></i>`).join('')}</div>
             <div class="ds-key">${segs.map(([k, n, word]) => `<span><i class="${k}"></i><b>${n}</b> ${word}</span>`).join('') || '<span>No open leads</span>'}</div>
           </div>
-          <div class="ds-now"><i class="dot none"></i><span>Not booked, last ${t.work_window_days} days · nothing has been sent</span></div>
+          <div class="ds-now"><i class="dot none"></i><span>Not booked, last ${t.work_window_days} days · ${st.queue && st.queue.length ? `${st.queue.length} draft${st.queue.length === 1 ? '' : 's'} waiting for your approval · ` : ''}nothing has been sent</span></div>
         </div>
       </div>
     `;
@@ -5278,7 +5319,7 @@
   const teamName = view => (view.flow.team ? view.flow.team(view.opts) : BIZ.office);
   const teamOf = (view, ps) => ps.who || teamName(view);      // BLOCKS: whoever got it then, even if the setting changed since
   function stepPill(view, ps, p) {
-    if (p.live) return `<span class="tag ${p.live.state === 'replied_not_booked' ? 'talking' : 'neutral'}">${esc(p.live.state_label)}</span>`;      // 03-live-agent: the real state
+    if (p.live) return `<span class="tag ${LIVE_TONE[p.live.shown_state] || 'neutral'}">${esc(p.live.shown_state_label)}${p.live.shown_state_origin === 'real' ? '' : ` · ${esc(p.live.shown_state_origin)}`}</span>`;      // 03-live-agent: the real state; piece 3a: or the state after simulated events, marked
     const todo = todoOf(view, p, ps);
     if (todo) return todo.open ? '<span class="tag amber">Needs you</span>' : '<span class="tag neutral">Handled</span>';
     if (ps.done === OUTCOME.team) return ps.handled ? `<span class="tag neutral">Handled by ${teamOf(view, ps)}</span>` : `<span class="tag office">With ${teamOf(view, ps)}</span>`;
@@ -5355,7 +5396,7 @@
         <span class="pp-step">${stepPill(view, ps, p)}</span>
         <span class="pp-last tnum">${entry ? `<i class="dot ${entry.tone}"></i><span><span class="pp-time">${fmtPast(item.t, state.sim.now)}</span> · ${entry.what}${recMark(entry)}</span>`
           : `<i class="dot none"></i><span>${p.idle || view.data.idle}</span>`}</span>
-        <span class="pp-next tnum">${nextText(view, ps, state.sim.now)}</span>
+        <span class="pp-next tnum">${p.live ? liveNext(p, state.sim.now) : nextText(view, ps, state.sim.now)}</span>
       </button>
     `;
   }
@@ -5535,7 +5576,7 @@
         </dl>
         <div class="td-sec">In this task</div>
         <ol class="tl">
-          ${nx1 && !ps.done ? `
+          ${p.live ? livePlanHtml(p, state.sim.now) : nx1 && !ps.done ? `
             <li class="tl-item plan">
               <span class="tl-ico"></span>
               <div class="tl-main"><div class="tl-top"><span class="tl-text"><span class="tl-when tnum">Planned${planned ? ` · ${planned}` : ''}</span><span class="tl-what">${nx1.what}</span></span></div></div>

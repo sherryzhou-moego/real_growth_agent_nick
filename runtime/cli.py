@@ -57,7 +57,19 @@ def _add_serve(sub):
     p.set_defaults(func=run)
 
 
-COMMANDS = [_add_snapshot, _add_check, _add_leads, _add_serve]
+def _add_plan(sub):
+    p = sub.add_parser("plan", help="new-lead follow-up: queue a draft for every lead that is due a playbook step; "
+                                    "print what was queued and what each guardrail blocked. Nothing is sent")
+    p.add_argument("--dry-run", action="store_true", help="show what would be queued; write nothing")
+
+    def run(args):
+        from core import planner
+        return planner.run(load_shop(args.shop), dry_run=args.dry_run)
+
+    p.set_defaults(func=run)
+
+
+COMMANDS = [_add_snapshot, _add_check, _add_leads, _add_plan, _add_serve]
 
 
 def main(argv=None):

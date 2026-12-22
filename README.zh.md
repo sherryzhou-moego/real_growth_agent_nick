@@ -12,14 +12,14 @@
 |---|---|
 | `docs/` | 关于项目的文档：方案（`plan.md`）、方案评审、服务调研、数据盘点，以及各搭建会话的交接记录（`handover/`）。每份都有中文版 `.zh.md` |
 | `knowledge/` | 不属于某一家店的知识。规则和候选清单见 `knowledge/README.md`。现有五个条目 |
-| `shops/<shop>/` | 一家店的内容：id、规则、服务和价格 |
+| `shops/<shop>/` | 一家店的内容：id、规则、playbook、服务和价格 |
 | `runtime/`、`core/`、`tests/` | 命令行、代码、测试 |
 | `web/` | 本地页面。永不发布 |
 | `data/` | 真实客户数据。只在本地 |
 
 它从外面用到的只有 `../tools/rsq.sh`，即只读的 Redshift 脚本，而且只有 `snapshot` 需要它。
 
-## 现在有什么（方案中的第 1、2a、2b 块）
+## 现在有什么（方案中的第 1、2a、2b、3a 块）
 
 | 部分 | 作用 |
 |---|---|
@@ -28,9 +28,13 @@
 | `snapshot` | 手动运行的拉取命令。把这家店的 29 张表写进 `data/liberty-dog-spa/snapshot.sqlite`，并记下每张表的拉取时间 |
 | `check` | 把快照的行数和数据清单里的数字对比，并解释差异 |
 | `leads --monitor` | 只读快照（不联网）。打印线索漏斗和每个未预约线索的状态，并把同样的内容以结构化数据写到 `data/liberty-dog-spa/leads.json`，供页面读取 |
-| `serve` | 页面的本地服务器，只在 127.0.0.1 上。它先从快照重新生成 `leads.json` 和 `data/liberty-dog-spa/state.json`，然后提供 `web/` 和页面的数据。只读：不发送任何东西，也不写别的文件 |
+| 店铺内容（3a） | `shops/liberty-dog-spa/playbooks/new-lead.yaml`（步骤、时间、渠道）、`rules.yaml`（发送时段、跳过谁、转人工规则），以及 `shop.yaml` 里的三个文案字段。店里还没确认的值都标了 `DEFAULT` |
+| 护栏（3a） | `core/guardrails.py`：同意、退订、跳过、每步只发一条、发送时段。只在代码里：规则文件和模型都关不掉 |
+| 账本（3a） | `data/liberty-dog-spa/state.sqlite`：审批队列、退订和其他线索事件、护栏拦下了什么。每一行都标着 `real`、`simulated` 或 `typed` |
+| `plan`（3a） | 算出每个线索的下一步，跑护栏，给每个到期的线索排一条草稿。打印排了什么、每条护栏拦了什么，只给数量。**草稿只是本地文件里的一行：不发送任何东西** |
+| `serve` | 页面的本地服务器，只在 127.0.0.1 上。它重建 `leads.json`，跑一次 `plan`，写出 `data/liberty-dog-spa/state.json`，然后提供 `web/` 和页面数据。只响应读取请求，不发送任何东西 |
 | 页面 | `web/index.html`：本地页面，复制自 Nick 的 demo `01-main`。只在本地，永不发布。它显示 agent 跟进的真实线索、它们的状态和数量，以及数据的日期。改了什么见 `web/live-agent-notes.md` |
-| 测试 | 32 个测试：只允许 SELECT、公司范围、线索定义、页面的数据（`state.json`）和本地服务器 |
+| 测试 | 84 个测试：只允许 SELECT、公司范围、线索定义、页面数据（`state.json`）、本地服务器、每一条护栏（放行和拦截两个方向）、账本和 plan |
 
 这几块都不调用任何模型。没有任何东西会自动从 Redshift 拉数据：想看更新的数据，就再手动运行一次 `snapshot`。
 
@@ -43,6 +47,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # 只需第
 .venv/bin/python -m runtime snapshot
 .venv/bin/python -m runtime check
 .venv/bin/python -m runtime leads --monitor
+.venv/bin/python -m runtime plan
 .venv/bin/python -m runtime serve
 .venv/bin/python -m unittest discover -s tests
 ```
@@ -51,6 +56,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # 只需第
 - `snapshot --only customers,pets` 只刷新指定的表。`snapshot --list` 列出表名。
 - 如果报 SSO 或 token 错误，先运行 `aws sso login --profile moego` 再重试。
 - `leads --monitor --all` 列出所有未预约的线索，而不只是 agent 会跟进的那些。线索只显示 id。
+- `plan --dry-run` 显示 `plan` 会排什么，但什么都不写。`plan` 跑两次不会多排。草稿的文案目前是固定的占位文字（`shops/liberty-dog-spa/playbooks/new-lead-templates.yaml`）；真正的文案在后面的块里由模型写。
 
 ## 页面
 
@@ -62,10 +68,13 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # 只需第
 | Dashboard：2026-07-17 以来的全部线索、多少已预约、agent 跟进多少 | 真实数据 |
 | Autopilot 的 New lead follow-up：agent 跟进的线索，按状态分 | 真实数据 |
 | 线索抽屉：宠物、线索何时从哪来、状态、能否发短信、到目前为止的消息 | 真实数据 |
+| 线索列表和抽屉里的 "Planned"：下一步，以及到期时的草稿，标着 "Draft · simulated · not sent" | 账本（`plan`） |
+| 被护栏拦住的线索显示 "No message" 和原因（没有短信许可、已退订） | 护栏 |
+| Done 标签和 "Opted out" 数字：没有预约就关闭的线索 | 真实的 STOP 回复来自真实数据；其他情况标 "simulated" 或 "typed" |
 
 - 页面显示主人的名字（不含姓）、宠物的名字和品种，以及消息正文。它从不显示姓、电话或邮箱；消息里的电话号码和邮箱地址会被替换成 `[phone]` 和 `[email]`。
 - 页面每 3 秒向服务器问一次有没有变化，所以新的 `state.json` 不用刷新就会出现。想看到更新的店铺数据，要先手动再跑一次 `snapshot`，再重启 `serve`。
-- 每条记录都标着 `real`。目前什么都没发，也还没有草稿：那从第 3a 块开始。
+- 线索、他们的消息和所有数量都标着 `real`。agent 的草稿标着 `simulated`，不计入真实数量。没有发送过任何东西。批准、编辑和拒绝草稿在第 3b 块做。
 - 仍是 demo 自己的内容：Memory、Ask 聊天、任务的步骤和 Settings，以及 Dashboard 上的 “Passed on to you”。
 
 ## 本地数据是真实数据
@@ -80,9 +89,9 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # 只需第
 |---|---|
 | 线索 | 2026-07-17 以后通过在线预约、登记表、电话或短信创建的记录，不管它现在是什么类型。已删除的记录不算 |
 | 已预约 | 至少有一个真实预约，任何状态都算（取消的也算）。被合并到别的记录的，跟到合并后的记录 |
-| 状态 | 未联系、已联系未回复、已回复未预约、已预约。“已退订”和“已转人工”是为以后的对话记录预留的 |
+| 状态 | 未联系、已联系未回复、已回复未预约、已预约、不感兴趣（"declined"）、已退订、已转人工。真实的 STOP 回复会得到"已退订"；其他关闭状态来自后面几块的模拟对话 |
 | 会跟进 | 未预约，来自在线预约或登记表，最近 30 天内创建，仍是线索记录，并且没有别的同手机号记录已有预约 |
-| 同意情况 | “explicit”（允许营销短信且有同意记录）、“flag only”（允许，但没有同意记录）、“none”（不能发短信） |
+| 同意情况 | “explicit”（允许营销短信且有同意记录）、“flag only”（允许，但没有同意记录）、“none”（不能发短信）。没有许可就不起草电话、短信或邮件 |
 
 ## 怎么看 `check` 的输出
 

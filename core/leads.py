@@ -13,18 +13,26 @@ State     one of STATES, worked out by `classify` from a lead's events in time o
             booked                 has an appointment (or a "booking" event)
             opted_out              an "opt_out" event
             handed_off             a "hand_off" event
+            declined               a "declined" event: said they are not interested. The follow-up
+                                   ends; the lead is not suppressed
             replied_not_booked     the lead sent at least one message
-            contacted_no_reply     a staff-written text went out, the lead never wrote
+            contacted_no_reply     a staff-written text (or a delivered agent message) went out,
+                                   the lead never wrote
             not_contacted          none of the above
-          Today the only origin is "snapshot" (real message history), which yields staff_text and
-          inbound events, so opted_out and handed_off do not occur yet. A later piece adds a second
-          origin, the local conversation log (simulator or the user typing as the customer): pass its
-          events to `build(shop, extra_events={customer_id: [event, ...]})`. Nothing else changes.
-Worked    the agent may draft for a lead only if `skip` is empty. Skip reasons:
-            already_customer       the record type is no longer LEAD
-            same_phone_as_client   another record with the same phone already has an appointment
+          The state in leads.json is the REAL state: it comes from the snapshot only (origin
+          "snapshot"): staff_text and inbound events, plus an opt_out event when a real inbound text
+          is a STOP word or the record's blocked flag is set (core/guardrails.py, plan 1.7).
+          hand_off and declined come only from the ledger (simulated or typed rows, later pieces):
+          `overlay_state(real_state, ledger_events)` gives the state with those applied, which is
+          kept beside the real one and never merged into it (plan 1.3, 1.6).
+Worked    the agent may draft for a lead only if it is open and `skip` is empty. Skip reasons:
+            already_customer       the record type is no longer LEAD            (guardrail)
+            same_phone_as_client   another record with the same phone already has an appointment (guardrail)
             source_not_worked      came from a call or a text (listed, not worked)
             older_than_30_days     counted only
+          The two marked "guardrail" come from core/guardrails.skip_reasons, with booked and deleted.
+In task   `in_task`: a worked lead, or one that would be worked had it not been closed (opted out,
+          handed off, declined). The page lists these; `worked` are the open ones among them.
 Consent   explicit: marketing texts allowed and consent recorded. flag_only: allowed, no consent
           record. none: cannot be texted ("cannot contact").
 
@@ -38,6 +46,7 @@ from datetime import date, datetime, timedelta, timezone
 from statistics import median
 from zoneinfo import ZoneInfo
 
+from core import guardrails
 from core.shop import Shop
 from core.snapshot import META
 
@@ -46,9 +55,13 @@ LEAD_SOURCES = {"ob": "online booking", "if": "intake form", "call": "call", "te
 WORKED_SOURCES = ("ob", "if")
 WORK_WINDOW_DAYS = 30
 FORM_LINK_MINUTES = 10                  # an intake form is linked to an "if" lead created this close to it
-STATES = ("not_contacted", "contacted_no_reply", "replied_not_booked", "booked", "opted_out", "handed_off")
+STATES = ("not_contacted", "contacted_no_reply", "replied_not_booked", "booked", "declined", "opted_out", "handed_off")
 OPEN_STATES = ("not_contacted", "contacted_no_reply", "replied_not_booked")   # still to be worked
-EVENT_KINDS = ("staff_text", "inbound", "booking", "opt_out", "hand_off")
+CLOSED_STATES = ("declined", "opted_out", "handed_off")                       # closed without a booking
+EVENT_KINDS = ("staff_text", "agent_message", "inbound", "booking", "opt_out", "hand_off", "declined")
+# The events a real state stands for, so ledger events can be laid over it (overlay_state).
+_IMPLIED = {"not_contacted": (), "contacted_no_reply": ("staff_text",), "replied_not_booked": ("inbound",),
+            "booked": ("booking",), "declined": ("declined",), "opted_out": ("opt_out",), "handed_off": ("hand_off",)}
 
 
 def classify(events, has_appointment=False):
@@ -60,11 +73,18 @@ def classify(events, has_appointment=False):
         return "opted_out"
     if "hand_off" in kinds:
         return "handed_off"
+    if "declined" in kinds:
+        return "declined"
     if "inbound" in kinds:
         return "replied_not_booked"
-    if "staff_text" in kinds:
+    if "staff_text" in kinds or "agent_message" in kinds:
         return "contacted_no_reply"
     return "not_contacted"
+
+
+def overlay_state(real_state, ledger_events):
+    """The state once the ledger's events (simulated, typed) are laid over the real one."""
+    return classify([{"kind": k} for k in _IMPLIED[real_state]] + list(ledger_events))
 
 # Inferred from volumes and from the demo export; to confirm with engineering.
 MESSAGE_CODES = {
@@ -86,6 +106,17 @@ def _utc(text):
 
 def _monday(d):
     return d - timedelta(days=d.weekday())
+
+
+def snapshot_as_of(shop: Shop) -> str:
+    """The as-of time of the shop's snapshot: its oldest pull time, as text (UTC)."""
+    if not shop.snapshot_path.exists():
+        raise SystemExit("No snapshot yet. Run: python -m runtime snapshot")
+    con = sqlite3.connect(f"file:{shop.snapshot_path}?mode=ro", uri=True)
+    try:
+        return min(r[0] for r in con.execute(f"SELECT pulled_at_utc FROM {META}"))[:19]
+    finally:
+        con.close()
 
 
 def build(shop: Shop, extra_events=None):
@@ -145,7 +176,7 @@ def build(shop: Shop, extra_events=None):
 
     lead_ids = {r["customer_id"] for r, _ in rows}
     msgs = defaultdict(list)
-    for r in con.execute("SELECT customer_id, type, method, source, target_type, create_time FROM messages "
+    for r in con.execute("SELECT customer_id, type, method, source, target_type, create_time, message_text FROM messages "
                          "WHERE create_time >= ? ORDER BY create_time",
                          (int(datetime(LEAD_START.year, LEAD_START.month, LEAD_START.day, tzinfo=tz).timestamp()),)):
         if r["customer_id"] in lead_ids:
@@ -164,9 +195,13 @@ def build(shop: Shop, extra_events=None):
         staff = [m for m in mine if is_code(m, "staff_written_text")]
         inbound = [m for m in mine if is_code(m, "inbound")]
         recovery = [m for m in mine if is_code(m, "booking_recovery_text")]
+        # Opt-out honoured (plan 1.7): the blocked flag, or a STOP word in a real inbound text.
+        stops = [m for m in inbound if guardrails.is_stop_message(m["message_text"])]
+        opt_out = "blocked_flag" if r["is_block_message"] else "stop_word" if stops else None
         events = sorted(
             [{"at": m["create_time"], "kind": "staff_text", "origin": "snapshot"} for m in staff]
             + [{"at": m["create_time"], "kind": "inbound", "origin": "snapshot"} for m in inbound]
+            + ([{"at": stops[0]["create_time"] if stops else int(created_ts), "kind": "opt_out", "origin": "snapshot"}] if opt_out else [])
             + list(extra_events.get(cid, [])), key=lambda e: e["at"])
         state = classify(events, has_appointment=n_appt > 0)
         is_open = state in OPEN_STATES
@@ -176,11 +211,9 @@ def build(shop: Shop, extra_events=None):
         tier = "none" if not sms_ok else "explicit" if cfg["is_consented"] == 1 else "flag_only"
         age = (today - created.date()).days
         same_phone = any(other != cid and other in appts for p in phones.get(cid, ()) for other in by_phone[p])
-        skip = []
-        if r["customer_type"] != "LEAD":
-            skip.append("already_customer")
-        if same_phone:
-            skip.append("same_phone_as_client")
+        # Guardrail "skip", run here as the lead list is built (deleted records were left out above).
+        skip = [x for x in guardrails.skip_reasons({"booked": state == "booked", "record_type": r["customer_type"],
+                                                    "same_phone_as_client": same_phone}) if x != "booked"]
         if r["client_created_from"] not in WORKED_SOURCES:
             skip.append("source_not_worked")
         if age > WORK_WINDOW_DAYS:
@@ -196,8 +229,14 @@ def build(shop: Shop, extra_events=None):
             "booked": state == "booked",
             "first_appointment_date": first_appt[:10] if first_appt else None,
             "state": state,
-            "skip": skip if is_open else [],
+            "skip": skip if state != "booked" else [],
             "worked": is_open and not skip,
+            "in_task": state != "booked" and not skip,
+            "same_phone_as_client": same_phone,
+            "opt_out": opt_out,
+            "created_at": int(created_ts),
+            "first_staff_text_at": staff[0]["create_time"] if staff else None,
+            "last_inbound_at": inbound[-1]["create_time"] if inbound else None,
             "messages_in_snapshot": len(mine),
             "consent_tier": tier,
             "email_allowed": "EMAIL" in channels and cid in has_email,
@@ -251,6 +290,7 @@ def build(shop: Shop, extra_events=None):
                 "not_booked": sum(not x["booked"] for x in demo)}
 
     skip_counts = Counter(reason for x in open_leads for reason in x["skip"])
+    in_task = [x for x in leads if x["in_task"]]
     booked_total = sum(x["booked"] for x in leads)
     return {
         "shop": shop.slug,
@@ -272,6 +312,10 @@ def build(shop: Shop, extra_events=None):
         },
         "open_leads": {"all": summary(open_leads), "worked": summary(worked),
                        "skipped": len(open_leads) - len(worked), "skip_reasons": dict(skip_counts)},
+        # The task's leads: the worked ones plus those closed without a booking. Real states only.
+        "task": {"leads": len(in_task), "by_state": {s: sum(x["state"] == s for x in in_task) for s in OPEN_STATES + CLOSED_STATES},
+                 "consent": dict(Counter(x["consent_tier"] for x in in_task)),
+                 "opt_out": dict(Counter(x["opt_out"] for x in in_task if x["opt_out"]))},
         "intake_forms": {"forms": len(forms), "linked_to_a_lead": linked, "unlinked": len(forms) - linked},
         "demo_check": {"window": [lo.isoformat(), hi.isoformat()], "demo_2026_12_14": DEMO_EXPECTED, "now": demo_now},
         "threads": {"leads_with_any_message": sum(x["messages_in_snapshot"] > 0 for x in leads),
@@ -297,6 +341,11 @@ def _print(data, show_all):
         print("  consent:  " + ", ".join(f"{k} {v}" for k, v in sorted(s["consent"].items())) + f"  (cannot contact: {s['cannot_contact']})")
         print(f"  first staff text, middle wait: {s['median_hours_to_first_staff_text']} hours; got the automatic recovery text: {s['got_recovery_text']}")
         print("  filled:   " + ", ".join(f"{k[4:]} {v}" for k, v in s["fill"].items()) + f", left booking at a known step {s['left_booking_at_a_step']}")
+    k = data["task"]
+    print(f"\nLeads in the task (the worked ones plus those closed without a booking, real states): {k['leads']}")
+    print("  state:    " + ", ".join(f"{s} {n}" for s, n in k["by_state"].items()))
+    print("  consent:  " + ", ".join(f"{s} {n}" for s, n in sorted(k["consent"].items()))
+          + "   real opt-outs: " + (", ".join(f"{s} {n}" for s, n in sorted(k["opt_out"].items())) or "none"))
     print(f"\nSkipped: {o['skipped']}  " + ", ".join(f"{k} {v}" for k, v in sorted(o["skip_reasons"].items())) + "  (a lead can have several reasons)")
     i = data["intake_forms"]
     print(f"Intake forms: {i['forms']}, linked to a lead by create time {i['linked_to_a_lead']}, unlinked {i['unlinked']}")
@@ -307,8 +356,8 @@ def _print(data, show_all):
 
     t = data["threads"]
     print(f"Message history: {t['leads_with_any_message']} of {f['leads']} leads have at least one message, {t['leads_who_wrote']} wrote something")
-    rows = [x for x in data["leads"] if (x["state"] in OPEN_STATES if show_all else x["worked"])]
-    print(f"\n{'Every lead that has not booked' if show_all else 'Leads the agent works on'} ({len(rows)}; ids only, no names):")
+    rows = [x for x in data["leads"] if (x["state"] in OPEN_STATES if show_all else x["in_task"])]
+    print(f"\n{'Every open lead' if show_all else 'Leads in the task'} ({len(rows)}; ids only, no names):")
     print(f"{'customer_id':>11}  {'created':16} {'src':4} {'age':>4}  {'state':19} {'consent':9} {'texts':>5} {'in':>3}  skip")
     for x in rows:
         print(f"{x['customer_id']:>11}  {x['created_local']:16} {x['source']:4} {x['age_days']:>4}  {x['state']:19} "

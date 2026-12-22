@@ -63,7 +63,25 @@ What the next pieces plug into:
 
 - A draft, a planned step or an agent message: give the person `next: { t, what }` and more `hist` entries in `livePeople()`. The drawer already draws "Planned" and the list's Next column from them.
 - Simulated and typed records: every lead and event in `state.json` has `origin`; the bubbles print it.
-- The Done tab lists people with `done: OUTCOME.*`. No real lead has one yet.
+- The Done tab lists people with `done: OUTCOME.*`. No real lead has one yet. (Piece 3a: real leads use `LIVE_DONE`, below.)
+
+## Piece 3a (December 22, 2026): planned steps, drafts and closed leads
+
+The data comes from the ledger through `state.json` (`leads[].plan`, `queue`, `task.closed_by_state`; see `../docs/handover/piece-3a-handover.md`). The page still only reads: approve, edit, comment and reject come with piece 3b. Search `index.html` for `piece 3a` (4 marked places) and the names below.
+
+| What | How |
+|---|---|
+| The list's Next column | `liveNext(p, now)`: "Planned: <step> · draft" when a draft waits, "<step> · <day>" when the step is not due yet, "No message · <why>" when a guardrail blocks it (`LIVE_BLOCK` has the short words) |
+| The drawer's "Planned" line | `livePlanHtml(p, now)` replaces the demo's planned line for real leads. A waiting draft is a bubble labelled "Growth Agent · <channel> · Draft · simulated · not sent", with its consent tier and a note that the wording is a placeholder. A blocked lead gets "No message planned" and the full reason (`liveWhy`) |
+| The person | `livePeople()` gives each person `next` (so the drawer's "Next:" line works), `done` for a closed lead and `step: null` with it |
+| Closed leads | `LIVE_DONE` maps opted out, handed off, declined and booked to a Done-tab outcome. It is not `OUTCOME.team`, which would open the demo's hand-off flow |
+| The state pill | `stepPill()` shows `shown_state_label`, coloured by `LIVE_TONE`, with the origin added when it is not real ("Opted out · typed") |
+| The numbers on top | `LIVE_CLOSED_NUMS`: declined, opted out, handed off, each shown only when its real count is above 0. `liveApply()` keeps a chosen number when it is one of these |
+| Dashboard card | Its last line says how many drafts wait for approval |
+
+Counts stay real: the numbers on top and the Dashboard use `task.by_state` and `task.closed_by_state`. A lead that a simulated or typed event closed moves to the Done tab with its origin on the pill, and the numbers do not change.
+
+Still the demo's own content: the task's flow chart, steps, wording and Settings. `state.json` → `playbook` holds the real steps for the piece that replaces them. "Needs you" on the Dashboard is still empty: piece 3b puts the drafts there.
 
 ## Preview
 

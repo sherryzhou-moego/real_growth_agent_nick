@@ -1,0 +1,61 @@
+# New-lead follow-up: the steps, their timing and their channel. Shop content, not code:
+# another shop swaps this file. Read by core/content.py; the order below is the order of the steps.
+#
+# DEFAULT (plan section 3): this whole sequence is the Nick demo's, not yet confirmed by the shop.
+# Replace it when the user or Nick supplies the real one.
+#
+# A step:
+#   id          a short name; the ledger stores it, so do not rename a step that has messages
+#   label       what the page shows
+#   channel     call, text or email. All three are simulated as written text; nothing is ever sent
+#   for_states  the lead states in which the step applies
+#   after       what the wait counts from:
+#                 lead_created            when the lead record was created
+#                 first_call_unanswered   when the agent's first call was delivered and not picked up
+#                 first_contact           the shop's first real text, or the agent's first delivered message
+#                 last_customer_message   the lead's last message
+#   wait        minutes, hours or days after that moment
+#   first_contact: true   a text the shop really sent counts as this step done
+workflow: new-lead
+
+steps:
+  - id: first_call
+    label: First call
+    channel: call
+    for_states: [not_contacted]
+    after: lead_created
+    wait: {minutes: 5}          # "within 5 minutes" is recorded as a rule; a snapshot cannot measure it
+    first_contact: true
+
+  - id: text_after_call
+    label: Text after an unanswered call
+    channel: text
+    for_states: [not_contacted, contacted_no_reply]
+    after: first_call_unanswered
+    wait: {minutes: 0}
+    first_contact: true
+
+  - id: day_7_text
+    label: Day 7 text
+    channel: text
+    for_states: [contacted_no_reply]
+    after: first_contact
+    wait: {days: 7}
+
+  - id: day_30_email
+    label: Day 30 email
+    channel: email
+    for_states: [contacted_no_reply]
+    after: first_contact
+    wait: {days: 30}
+
+  - id: quiet_nudge
+    label: Nudge after a quiet reply
+    channel: text
+    for_states: [replied_not_booked]
+    after: last_customer_message
+    wait: {days: 2}
+
+# The playbook stops for a lead in any of these states, or when its steps run out.
+# Code always stops on these four (core/guardrails.py); the list is here for the reader.
+ends_on: [booked, opted_out, handed_off, declined]

@@ -1,2 +1,60 @@
-# Owner rules (send hours, contact cap, per-groomer limits, offers, hand-off cases).
-# Empty in piece 1. Piece 3a (rules and ledger) defines the keys and reads this file.
+# Owner rules for Liberty Dog Spa. Shop content, not code: another shop swaps this file.
+# Read by core/content.py.
+#
+# Every value marked DEFAULT comes from the table "Shop content still missing" in docs/plan.md
+# (section 3). The user accepted them for this test on 2026-12-22. Search this file for DEFAULT
+# and replace each one when the user or Nick supplies the real answer.
+#
+# What rules cannot do: the guardrails in plan section 1.7 are code (core/guardrails.py). A rule
+# here can make the agent more careful, never less: it cannot allow a message without consent,
+# after an opt-out, twice for one step, or to a lead the code skips.
+
+# When a timed message (call, text or email) may go out, in shop time (shop.yaml: timezone).
+# A message due outside these hours waits for the next start time.
+# DEFAULT: 9:00 to 19:00, as in the demo ("after 7 PM, at 9 the next morning").
+# Code refuses hours wider than 08:00 to 21:00.
+send_hours:
+  start: "09:00"
+  end: "19:00"
+
+# Who is never contacted. These four are fixed in code and cannot be removed here;
+# removing one from this list stops the program with an error.
+skip:
+  - booked                  # has an appointment, a cancelled one included
+  - already_customer        # the record is no longer a lead
+  - deleted                 # the record was deleted
+  - same_phone_as_client    # shares a phone with a client who has an appointment
+
+# Price rule (decided by the user 2026-12-22): ask first, then quote. The prices, the questions
+# and their order live in services.yaml; this is only the pointer. First used by piece 7a.
+price_rule:
+  method: ask_then_quote
+  catalog: services.yaml
+  questions: intake_questions
+  never: [invent a price, invent a discount or a package, offer an add-on marked staff or fee]
+
+# When the agent hands a lead to a person. First used by piece 7a.
+hand_off:
+  at_once: [complaint, asks_for_a_person]     # fixed in code as well (plan 1.7)
+  after_turns: 8                              # fixed in code as well (plan 1.7)
+  when_customer_cannot_say: [weight, service]
+  # DEFAULT: every policy question the catalog cannot answer is handed off, until the shop's
+  # real policy is supplied.
+  topics_not_in_catalog:
+    - vaccination rules
+    - puppies or anxious dogs
+    - cats
+    - breed-specific cuts
+    - what matting costs
+    - deposit and cancellation policy
+    - discounts or multi-dog prices
+    - pick-up time
+    - payment and tipping
+  # DEFAULT: what the customer is told at hand-off. No time promised, no number given.
+  customer_line: "I'll pass this to the team at {shop_name} and they'll get back to you."
+
+# DEFAULT: groomers may be named by first name; a request for one is honoured when that groomer
+# has an open slot, otherwise the next open slot is offered. First used by pieces 5 and 7a.
+groomers:
+  may_be_named: true
+  honour_request: when_open_slot

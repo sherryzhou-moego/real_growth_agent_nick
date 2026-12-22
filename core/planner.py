@@ -1,0 +1,183 @@
+"""`plan`: which timed message each lead is due, checked by the guardrails, queued as a draft.
+
+Step 2 of the loop (plan section 1.3) without the model: the playbook decides the step, a fixed
+placeholder template is the text (the model writes real ones from piece 5), and every message is a
+`draft` in the approval queue. Nothing is delivered anywhere and nothing is sent.
+
+  evaluate(...)   pure: one decision per lead from the lead list, the ledger and the shop content.
+                  Writes nothing. core/state.py calls it to draw the page.
+  apply(...)      writes what `evaluate` decided: queues a draft for each lead that is due, records
+                  each guardrail block, and rejects a waiting draft that a guardrail now blocks.
+  run(shop)       the command: evaluate, apply, print counts, rewrite state.json.
+
+A decision's status:
+  queued     a draft (or an approved message) is waiting in the queue
+  due        a step is due now and passes the guardrails; `apply` queues it
+  scheduled  the next step is known but not due yet on this lead's clock
+  blocked    a guardrail blocks the lead's next step, or the lead itself (an opt-out); `blocks` says which
+  rejected   the user rejected the last draft; nothing new is queued until a rewrite (piece 3b, 5)
+  ended      the playbook ended: booked, opted out, handed off or declined
+  finished   no step of the playbook is left for this lead
+
+Time: each lead has its own clock (plan 1.4), the as-of time until code advances it.
+"""
+from collections import Counter
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+from core import guardrails, ledger, leads
+from core.content import Content, load
+from core.shop import Shop
+
+PENDING = ("draft", "approved")
+GUARDRAIL_REJECT = "guardrail:"        # prefix of the reason when code, not the user, rejected a draft
+
+
+def _epoch(text):
+    return int(datetime.strptime(text[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp())
+
+
+def next_step(lead, state, history, content: Content):
+    """(step, due_at) for the first playbook step this lead has not had, or (None, None)."""
+    delivered = [m for m in history if m["status"] == "delivered"]
+    contacts = [m["send_at"] for m in delivered] + ([lead["first_staff_text_at"]] if lead.get("first_staff_text_at") else [])
+    anchors = {
+        "lead_created": lead.get("created_at"),
+        "first_call_unanswered": min((m["send_at"] for m in delivered if m["channel"] == "call" and m["outcome"] == "no_answer"), default=None),
+        "first_contact": min(contacts, default=None),
+        "last_customer_message": lead.get("last_inbound_at"),
+    }
+    # A step is used up by any message of its own, a rejected one included (a rewrite is queued on
+    # purpose, not by this function), unless code rejected it for a guardrail.
+    used = {m["step"] for m in history if not (m["status"] == "rejected" and (m["reason"] or "").startswith(GUARDRAIL_REJECT))}
+    for step in content.steps:
+        if step.id in used or state not in step.for_states:
+            continue
+        if step.first_contact and lead.get("first_staff_text_at"):
+            continue            # a text the shop really sent counts as the first contact done
+        anchor = anchors[step.after]
+        if anchor is not None:
+            return step, int(anchor) + step.wait_minutes * 60
+    return None, None
+
+
+def evaluate(monitor: dict, led: ledger.Ledger, content: Content, tz) -> dict:
+    """One decision per lead in the task, and per lead that still has a message waiting."""
+    as_of = _epoch(monitor["as_of_utc"])
+    by_id = {x["customer_id"]: x for x in monitor["leads"]}
+    events, suppression = led.events(), led.suppression()
+    history = {}
+    for m in led.messages():
+        history.setdefault(m["customer_id"], []).append(m)
+    waiting = {cid for cid, ms in history.items() if any(m["status"] in PENDING for m in ms)}
+    ids = [x["customer_id"] for x in monitor["leads"] if x.get("in_task", x.get("worked"))]
+    ids += sorted(waiting - set(ids))
+
+    decisions = {}
+    for cid in ids:
+        lead, mine, evs = by_id.get(cid), history.get(cid, []), events.get(cid, [])
+        real = lead["state"] if lead else "booked"
+        state = leads.overlay_state(real, evs) if lead else real
+        origin = "real" if state == real else next((e["origin"] for e in reversed(evs)), "simulated")
+        now = led.clock(cid, as_of)
+        d = {"customer_id": cid, "state": state, "real_state": real, "state_origin": origin, "now": now,
+             "step": None, "channel": None, "due_at": None, "send_at": None, "blocks": [], "message": None,
+             "consent_tier": lead.get("consent_tier") if lead else None}
+        check = lambda msg, others: guardrails.check_message(
+            lead, msg, others, content.step_ids, content.hours, tz, suppression.get(cid, ()), state)
+        pending = [m for m in mine if m["status"] in PENDING]
+        if pending:
+            msg = pending[-1]
+            d.update(step=msg["step"], channel=msg["channel"], due_at=msg["due_at"], send_at=msg["send_at"], message=msg)
+            d["blocks"] = check(msg, [m for m in mine if m["id"] != msg["id"]])
+            d["status"] = "blocked" if d["blocks"] else "queued"
+        elif mine and mine[-1]["status"] == "rejected" and not (mine[-1]["reason"] or "").startswith(GUARDRAIL_REJECT):
+            d.update(status="rejected", step=mine[-1]["step"], channel=mine[-1]["channel"], message=mine[-1])
+        else:
+            step, due_at = next_step(lead, state, mine, content) if state in leads.OPEN_STATES else (None, None)
+            if step is None:
+                blocks = guardrails.check_lead(lead, suppression.get(cid, ()))
+                d.update(status="blocked" if blocks else "ended" if state in guardrails.ENDED_STATES else "finished", blocks=blocks)
+            else:
+                local = guardrails.next_allowed(datetime.fromtimestamp(max(due_at, now), tz), content.hours)
+                send_at = int(local.timestamp())
+                d.update(step=step.id, channel=step.channel, due_at=due_at, send_at=send_at)
+                d["blocks"] = check({"step": step.id, "channel": step.channel, "send_at": send_at}, mine)
+                d["status"] = "blocked" if d["blocks"] else "due" if due_at <= now else "scheduled"
+        decisions[cid] = d
+    return {"as_of": as_of, "leads": decisions}
+
+
+def apply(led: ledger.Ledger, plan: dict, content: Content) -> dict:
+    """Write the decisions to the ledger. Returns what was done, as counts."""
+    run_id = led.start_run("plan")
+    queued, withdrawn = Counter(), 0
+    for cid, d in plan["leads"].items():
+        if d["status"] == "due":
+            led.add_message(cid, d["step"], d["channel"], content.templates[d["step"]], send_at=d["send_at"],
+                            due_at=d["due_at"], consent_tier=d["consent_tier"], origin="simulated", status="draft")
+            queued[d["step"]] += 1
+        elif d["status"] == "blocked":
+            for b in d["blocks"]:
+                led.add_hit(run_id, cid, d["step"], b.guardrail, b.reason)
+            if d["message"] and d["message"]["status"] in PENDING:      # a waiting draft a guardrail now blocks
+                led.set_status(d["message"]["id"], "rejected", reason=GUARDRAIL_REJECT + ",".join(b.reason for b in d["blocks"]))
+                withdrawn += 1
+    return {"run_id": run_id, "queued": dict(queued), "withdrawn": withdrawn}
+
+
+def summarize(plan: dict) -> dict:
+    """Counts for the command and the page. A lead blocked by two guardrails counts under each."""
+    ds = list(plan["leads"].values())
+    blocked = [d for d in ds if d["status"] == "blocked"]
+    return {
+        "leads": len(ds),
+        "by_status": dict(Counter(d["status"] for d in ds)),
+        "queued_by_step": dict(Counter(d["step"] for d in ds if d["status"] == "queued")),
+        "due_by_step": dict(Counter(d["step"] for d in ds if d["status"] == "due")),
+        "scheduled_by_step": dict(Counter(d["step"] for d in ds if d["status"] == "scheduled")),
+        "blocked_leads": len(blocked),
+        "blocked_due_now": sum(1 for d in blocked if d["due_at"] is not None and d["due_at"] <= d["now"]),
+        "blocked_by_guardrail": dict(Counter(g for d in blocked for g in {b.guardrail for b in d["blocks"]})),
+        "blocked_by_reason": dict(Counter(b.reason for d in blocked for b in d["blocks"])),
+        "by_state": dict(Counter(d["state"] for d in ds)),
+    }
+
+
+def _line(counts):
+    return ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "none"
+
+
+def run(shop: Shop, dry_run=False, quiet=False):
+    content = load(shop)
+    tz = ZoneInfo(shop.timezone)
+    monitor = leads.build(shop)
+    with ledger.session(shop) as led:
+        before = evaluate(monitor, led, content, tz)
+        done = {"queued": {}, "withdrawn": 0} if dry_run else apply(led, before, content)
+        after = before if dry_run else evaluate(monitor, led, content, tz)
+        s, b = summarize(after), summarize(before)
+        counts = Counter(m["status"] for m in led.messages())
+    if quiet:
+        return s
+    k = monitor["task"]
+    print(f"Plan, {shop.slug}, data as of {monitor['as_of_utc']} UTC. Nothing is sent: drafts only.")
+    print(f"\nLeads in the task: {k['leads']}  ({_line(k['by_state'])}; real states)")
+    print(f"Skipped when the lead list was built: {monitor['open_leads']['skipped']}  ({_line(monitor['open_leads']['skip_reasons'])})")
+    if dry_run:
+        print(f"\nDry run. Would queue now: {sum(b['due_by_step'].values())}  ({_line(b['due_by_step'])})")
+    else:
+        print(f"\nQueued by this run: {sum(done['queued'].values())}  ({_line(done['queued'])})")
+        if done["withdrawn"]:
+            print(f"Waiting drafts rejected because a guardrail now blocks them: {done['withdrawn']}")
+    print(f"Waiting for approval now: {s['by_status'].get('queued', 0)}  ({_line(s['queued_by_step'])})")
+    print(f"Next step known, not due yet: {s['by_status'].get('scheduled', 0)}  ({_line(s['scheduled_by_step'])})")
+    print(f"Blocked by a guardrail: {s['blocked_leads']} leads, {s['blocked_due_now']} of them due now")
+    print(f"  by guardrail: {_line(s['blocked_by_guardrail'])}")
+    print(f"  by reason:    {_line(s['blocked_by_reason'])}")
+    rest = {x: n for x, n in s["by_status"].items() if x in ("ended", "finished", "rejected")}
+    print(f"No step: {sum(rest.values())}  ({_line(rest)})")
+    print(f"\nLedger: {ledger.ledger_path(shop)}  messages by status: {_line(counts)}")
+    if not dry_run:
+        print("state.json rewritten.")
+    return 0

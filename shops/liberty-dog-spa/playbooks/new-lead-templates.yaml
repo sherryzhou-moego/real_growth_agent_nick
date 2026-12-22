@@ -1,0 +1,26 @@
+# Fixed placeholder wording for the timed messages, one per playbook step.
+#
+# PLACEHOLDERS ONLY. These are not the shop's wording and not final copy: from piece 5 on the
+# model writes each timed message (plan section 1.3, step 3) and this file is only the fallback
+# when no API key is set. Until then every queued draft carries one of these texts.
+#
+# Filled in locally when a message is shown (never stored with a name, never sent anywhere):
+#   {owner_first_name}  {pet_name}  {shop_name}  {booking_link}  {opt_out_line}  {shop_address}
+# A lead with no pet on file gets "your dog" for {pet_name}.
+templates:
+  first_call: >-
+    Hi {owner_first_name}, this is the AI assistant at {shop_name}. Thanks for reaching out
+    about a groom for {pet_name}. I can help you find a time for a first visit. What day works for you?
+  text_after_call: >-
+    Hi {owner_first_name}, it's the AI assistant at {shop_name}. I just tried to call about a
+    groom for {pet_name}. You can pick a time here: {booking_link} {opt_out_line}
+  day_7_text: >-
+    Hi {owner_first_name}, it's the AI assistant at {shop_name}. Still thinking about a groom
+    for {pet_name}? You can pick a time here: {booking_link} {opt_out_line}
+  day_30_email: >-
+    Hi {owner_first_name}, it's the AI assistant at {shop_name}. We would still love to meet
+    {pet_name}. You can pick a time here: {booking_link}
+    {shop_name}, {shop_address}. {opt_out_line}
+  quiet_nudge: >-
+    Hi {owner_first_name}, it's the AI assistant at {shop_name}. Just checking in about
+    {pet_name}'s groom. Want me to find you a time? {booking_link} {opt_out_line}

@@ -6,6 +6,7 @@ Bound to 127.0.0.1 and nothing else. It serves the files in web/ and one data en
                       (the page polls it and gets 304 while nothing changed)
 
 Read-only: no other method is answered. It never touches Redshift or a model, and sends nothing.
+On start it runs the plan (core/planner.py), which queues drafts in the local ledger; see `run`.
 Later pieces add their endpoints here (approve, edit, comment, reject, send as customer, ...).
 """
 from functools import partial
@@ -82,9 +83,14 @@ def make_server(shop: Shop, port: int = DEFAULT_PORT) -> ThreadingHTTPServer:
 
 def run(shop: Shop, port: int = DEFAULT_PORT, rebuild: bool = True):
     if rebuild or not state_path(shop).exists():
-        state = write_state(shop)
+        # Piece 3a: the plan runs first, so every lead that is due has its draft in the queue. It writes
+        # local rows only (data/<shop>/state.sqlite) and sends nothing; running it again changes nothing.
+        from core import planner
+        planner.run(shop, quiet=True)
+        state = write_state(shop, rebuild_leads=False)
         t = state["task"]
-        print(f"state.json written: {t['worked']} leads worked on, data as of {state['as_of']['utc']} UTC")
+        print(f"state.json written: {t['in_task']} leads in the task ({t['worked']} open), {len(state['queue'])} drafts waiting "
+              f"for approval, data as of {state['as_of']['utc']} UTC. Nothing is sent.")
     server = make_server(shop, port)
     print(f"Page: http://{HOST}:{server.server_address[1]}/   (local only; Ctrl+C to stop)")
     try:

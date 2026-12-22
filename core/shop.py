@@ -17,6 +17,10 @@ class Shop:
     company_id: int
     business_id: int
     timezone: str
+    # Wording fields for timed messages (plan section 3; defaults are marked DEFAULT in shop.yaml).
+    address: str = ""
+    opt_out_line: str = "Reply STOP to opt out."
+    booking_link: str = ""
 
     @property
     def folder(self) -> Path:
@@ -36,4 +40,6 @@ def load_shop(slug: str = DEFAULT_SHOP) -> Shop:
         if type(cfg.get(key)) is not int or cfg[key] <= 0:
             raise SystemExit(f"{path}: {key} must be a positive integer")
     return Shop(slug=slug, name=cfg["name"], company_id=cfg["company_id"],
-                business_id=cfg["business_id"], timezone=cfg["timezone"])
+                business_id=cfg["business_id"], timezone=cfg["timezone"],
+                address=cfg.get("address") or "", opt_out_line=cfg.get("opt_out_line") or "Reply STOP to opt out.",
+                booking_link=cfg.get("booking_link") or "")

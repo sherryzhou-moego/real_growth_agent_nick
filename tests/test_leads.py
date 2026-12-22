@@ -35,7 +35,7 @@ class LeadStates(unittest.TestCase):
             CREATE TABLE notification_configs (customer_id INTEGER, marketing_campaigns_channels TEXT, is_consented INTEGER, deleted_at INTEGER);
             CREATE TABLE pets (customer_id INTEGER, breed TEXT, weight TEXT, status INTEGER);
             CREATE TABLE abandoned_bookings (customer_id INTEGER, abandon_step TEXT, create_time TEXT);
-            CREATE TABLE messages (customer_id INTEGER, type INTEGER, method INTEGER, source INTEGER, target_type INTEGER, create_time INTEGER);
+            CREATE TABLE messages (customer_id INTEGER, type INTEGER, method INTEGER, source INTEGER, target_type INTEGER, create_time INTEGER, message_text TEXT);
             CREATE TABLE intake_forms (create_time INTEGER);
         """)
         c = lambda *row: con.execute("INSERT INTO customers VALUES (?,?,?,?,?,?,?)", row)
@@ -59,11 +59,11 @@ class LeadStates(unittest.TestCase):
         con.executemany("INSERT INTO notification_configs VALUES (?,?,?,0)", [
             (1, '["COMPLIANCE_CHANNEL_SMS"]', 1), (2, '["COMPLIANCE_CHANNEL_EMAIL", "COMPLIANCE_CHANNEL_SMS"]', 0),
             (3, '["COMPLIANCE_CHANNEL_EMAIL"]', 0)])
-        con.executemany("INSERT INTO messages VALUES (?,?,?,?,?,?)", [
-            (2, 1, 1, 4, 1, ts("2026-12-11 12:00")),     # staff-written text, 2 hours after the lead
-            (1, 1, 1, 0, 501, ts("2026-12-10 12:00")),   # automatic reminder: not a staff text
-            (3, 1, 1, 4, 1, ts("2026-12-12 12:00")),
-            (3, 2, 1, 0, 1, ts("2026-12-12 13:00")),     # the lead wrote back
+        con.executemany("INSERT INTO messages VALUES (?,?,?,?,?,?,?)", [
+            (2, 1, 1, 4, 1, ts("2026-12-11 12:00"), "hello"),     # staff-written text, 2 hours after the lead
+            (1, 1, 1, 0, 501, ts("2026-12-10 12:00"), "reminder"),   # automatic reminder: not a staff text
+            (3, 1, 1, 4, 1, ts("2026-12-12 12:00"), "hello"),
+            (3, 2, 1, 0, 1, ts("2026-12-12 13:00"), "Please stop by Friday? Is that ok"),     # the lead wrote back (not a STOP)
         ])
         con.commit()
         con.close()

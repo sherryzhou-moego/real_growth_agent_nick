@@ -8,3 +8,13 @@ timezone: America/Chicago
 # Past message text in model calls stays off until the user turns it on
 # (plan section 2). Nothing reads this before piece 5, the first piece with model calls.
 use_message_text: false
+
+# Used in the wording of timed messages (added by piece 3a). Search for DEFAULT and replace
+# each one when the user or Nick supplies the real value (plan section 3).
+# DEFAULT: city, state and ZIP from the snapshot's business record. The street is not in the
+# data; the day 30 email needs the full postal address.
+address: "Libertyville, Illinois 60048"
+# DEFAULT: the standard opt-out line.
+opt_out_line: "Reply STOP to opt out."
+# DEFAULT: no link yet. While this is empty the page shows "[Booking link]" in its place.
+booking_link: ""

@@ -63,7 +63,25 @@
 
 - 草稿、计划中的步骤或 agent 的消息：在 `livePeople()` 里给这个人加 `next: { t, what }` 和更多 `hist` 条目。抽屉的 “Planned” 行和列表的 Next 列已经会按它们画。
 - 模拟的和手动输入的记录：`state.json` 里每条线索和每个事件都有 `origin`；气泡会把它显示出来。
-- Done 标签列出带 `done: OUTCOME.*` 的人。目前没有真实线索有这个值。
+- Done 标签列出带 `done: OUTCOME.*` 的人。目前没有真实线索有这个值。（第 3a 块：真实线索用 `LIVE_DONE`，见下文。）
+
+## 第 3a 块（2026 年 12 月 22 日）：计划的步骤、草稿和已关闭的线索
+
+数据从账本经 `state.json` 来（`leads[].plan`、`queue`、`task.closed_by_state`；见 `../docs/handover/piece-3a-handover.md`）。页面仍然只读：批准、编辑、评论和拒绝在第 3b 块做。在 `index.html` 里搜 `piece 3a`（4 处标记）和下面这些名字。
+
+| 内容 | 怎么做的 |
+|---|---|
+| 列表的 Next 列 | `liveNext(p, now)`：有草稿在等时显示 "Planned: <步骤> · draft"，步骤还没到期时显示 "<步骤> · <哪天>"，被护栏拦住时显示 "No message · <原因>"（短词在 `LIVE_BLOCK` 里） |
+| 抽屉里的 "Planned" 那一行 | 对真实线索，`livePlanHtml(p, now)` 取代演示原来的那一行。等待中的草稿是一个气泡，标着 "Growth Agent · <渠道> · Draft · simulated · not sent"，带同意等级，并说明文案是占位。被拦住的线索显示 "No message planned" 和完整原因（`liveWhy`） |
+| 人 | `livePeople()` 给每个人 `next`（这样抽屉里的 "Next:" 一行能用），已关闭的线索有 `done`，同时 `step: null` |
+| 已关闭的线索 | `LIVE_DONE` 把已退订、已转人工、不感兴趣和已预约对应到 Done 标签下的结果。它不是 `OUTCOME.team`，那个会打开演示的转人工流程 |
+| 状态标签 | `stepPill()` 显示 `shown_state_label`，颜色由 `LIVE_TONE` 决定，来源不是真实数据时把来源加在后面（"Opted out · typed"） |
+| 顶部的数字 | `LIVE_CLOSED_NUMS`：不感兴趣、已退订、已转人工，各自只在真实数量大于 0 时显示。选中的是其中之一时，`liveApply()` 会保留它 |
+| Dashboard 卡片 | 最后一行说明有多少草稿在等批准 |
+
+数量始终是真实的：顶部的数字和 Dashboard 用的是 `task.by_state` 和 `task.closed_by_state`。被模拟或手打的事件关闭的线索会移到 Done 标签下，标签上带着来源，数字不变。
+
+仍是演示自己的内容：任务的流程图、步骤、文案和设置。`state.json` → `playbook` 里有真实的步骤，留给替换它们的那一块用。Dashboard 上的 "Needs you" 仍是空的：第 3b 块会把草稿放进去。
 
 ## 预览
 
