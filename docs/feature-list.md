@@ -1,6 +1,6 @@
 # Feature list: seven stages, each feature with its goal, reason, effect and supporting capabilities
 
-**For the user only. AI sessions must not read, search or use this file as context.** The source of truth is the code, `docs/plan.md`, `docs/tag-change-plan.md` and the hand-over notes in `docs/handover/`. This file is a dated summary for a person, updated on 2026-12-22 after pieces 4 to 7b and T1 to T3 were built.
+**For the user only. AI sessions must not read, search or use this file as context.** The source of truth is the code, `docs/plan.md`, `docs/tag-change-plan.md` and the hand-over notes in `docs/handover/`. This file is a dated summary for a person, updated on 2026-12-22 after pieces 4 to 8 and T1 to T3 were built, with T4 being built.
 
 It follows the seven stages of the agent's work. Each stage starts with the ideal. Each feature then has four parts:
 
@@ -31,10 +31,10 @@ Four things to know first:
 | 3. Set the plan | A follow-up plan: who to contact, how many steps, which channel, when, what to say | 3 partly | A default plan the shop has not confirmed; the agent writes each message, unreviewed |
 | 4. Carry it out | Start the plan and hand it to AI Receptionist to text and call | 4 work, 1 partly | Every message waits for you, the protections are code, delivery is to a simulated customer only |
 | 5. Handle replies and close | AI Receptionist takes replies, quotes, books; hands what it cannot handle to staff, with the conversation | 4 work, 2 partly | Answers, quotes, books and hands off, with a simulated customer or you typing |
-| 6. Report | Report how many entered the flow, replied and booked, and what needs the owner's decision | 2 work, 2 partly, 1 not yet | Real shop numbers and what waits for you. No summary of its own results, no Ask |
-| 7. Learn | Record each of Nick's edits and corrections, and follow them next time | 1 works, 1 partly, 1 not yet | Records them and reads them when writing a timed message. The effect is unproven |
+| 6. Report | Report how many entered the flow, replied and booked, and what needs the owner's decision | 3 work, 2 partly | Real shop numbers, what waits for you, and an Ask panel that answers from the data. No summary of its own results, no report |
+| 7. Learn | Record each of Nick's edits and corrections, and follow them next time | 1 works, 2 partly | Records them and reads them when writing a timed message. A change you ask for is saved as a proposal, but accepting it changes nothing yet |
 
-35 features: 15 work, 15 partly, 5 not yet.
+35 features: 16 work, 16 partly, 3 not yet.
 
 ## 1. Get to know the shop
 
@@ -194,9 +194,9 @@ The seven states. A lead has exactly one at any time:
 - **Effect today:** a table from a command: of 301 leads with no appointment after the first hour, 66 booked later (22%), split by age, source, tag and status. Every tag group is under 30 leads, so it supports no conclusion yet. The table is computed once from history; the agent does not learn from new results and gives no suggestion.
 - **Capabilities it needs:**
   - Booking rates per group of leads, from history: *has*, command line only
-  - The same table on the page: *missing*
+  - The same table on the page: *partly*; not as a table, but the Ask panel reads it and answers "what do past leads show?"
   - Enough tagged leads to trust a rate: *missing*
-  - A written explanation or conclusion: *missing*
+  - A written explanation or conclusion: *partly*; only when you ask in the Ask panel, and only what the table supports
   - Learning that continues: the reasons are worked out again as new leads, replies and bookings come in: *missing*; today the data is one copy made by hand
   - Suggestions to the owner from what it learned (for example "answer online-booking leads within the hour"): *missing*; piece 9, review and report, is the nearest plan and is not decided yet
   - Suggestions it applies to its own plan, as proposals the owner accepts: *missing*
@@ -205,7 +205,7 @@ The seven states. A lead has exactly one at any time:
 
 - **Goal:** the list is ordered, with a reason on each lead.
 - **Why:** the owner's time is the limit; the best leads should not wait behind weak ones. Priority matters even more later, for filling openings: when a few open times must go to the right customers, the agent has to know whom to offer them to first.
-- **Effect today:** none. Planned as T4: three bands from fixed rules, one line of reason. It only orders the work.
+- **Effect today:** none yet. T4 is being built now: three bands from fixed rules, one line of reason. It only orders the work. Asked today, the Ask panel says a ranking is not built.
 - **Capabilities it needs:**
   - Band rules the owner can change: *missing*
   - A different strategy per band and per age of lead, not only an order: *missing*, not in the current plan
@@ -238,7 +238,7 @@ The plan in use (from the Nick demo; **not confirmed by the shop**):
   - Scheduling only inside allowed hours (9:00 to 19:00, never wider than 8:00 to 21:00): *has*
   - Stopping on booked, opted out, handed off, not interested: *has*
   - The shop's confirmation of the plan: *missing*
-  - Seeing and changing the plan on the page: *missing*; what the page shows is sample content from the demo
+  - Seeing and changing the plan on the page: *missing*; what the page shows is sample content from the demo. In the Ask panel you can ask for a change and it is saved as a proposal, but accepting it changes no file
 
 ### 3.2 The agent writes each message · Partly
 
@@ -384,7 +384,7 @@ Taken over by AI Receptionist: in the product AI Receptionist takes this on, dec
 - **Capabilities it needs:**
   - At once when the customer asks for a person, and after the 8th customer message, by code: *has*
   - A short brief for the staff member: *has*
-  - A complaint handed off by code: *has*, new in T3
+  - A complaint handed off by code: *partly*, new in T3; in the test run one of two complaints was caught by code, the other was treated as unhappy and the agent chose to hand off
   - The shop's policies, so fewer questions need a person: *missing*
   - The result returned by AI Receptionist to Growth Agent and synced into the client info (handed off, to whom, why): *missing*; the test version has no AI Receptionist and writes nothing to MoeGo
 
@@ -438,7 +438,9 @@ Demo only: running conversations against simulated customers is how the test ver
 - **Capabilities it needs:**
   - Messages waiting for approval, with a count: *has*
   - "Confirm: stop contacting?" items: *has*, new in T3
-  - Hand-offs collected in the same list: not confirmed from the code
+  - Leads held by a status rule, and replies held for an unhappy customer, in the same list: *has*, new in T3
+  - Every hand-off the agent chooses collected in the same list: not confirmed from the code
+  - Asking "what waits for me?" in the Ask panel: *has*, new in piece 8
 
 ### 6.3 See what the agent brought in · Partly
 
@@ -448,7 +450,7 @@ Demo only: running conversations against simulated customers is how the test ver
 - **Capabilities it needs:**
   - Results per lead (state, timeline, chat): *has*
   - Test bookings on the Schedule page: *has*
-  - A summary on the page: *missing*
+  - A summary on the page: *partly*; no summary screen, but the Ask panel answers "which bookings did the agent make?" and "how did the test conversations end?"
   - A weekly report: *missing*, decided after piece 8 (piece 9)
 
 ### 6.4 See what the agent did behind the scenes · Works
@@ -459,14 +461,19 @@ Demo only: running conversations against simulated customers is how the test ver
 - **Capabilities it needs:**
   - A log of every model call: *has*
 
-### 6.5 Ask the agent a question · Not yet
+### 6.5 Ask the agent a question · Works
 
 - **Goal:** the owner asks "why did this lead get this message?" or "how many booked from online booking?" and gets an answer from the data.
 - **Why:** owners think in questions, not dashboards.
-- **Effect today:** none; the Ask chat on the page is sample content from the demo. Planned as piece 8.
+- **Effect today:** new in piece 8; you have not used it yet. The Ask panel on the page answers questions as the shop's owner would ask them, in about 5 seconds and about 5 US cents each. Tried on a copy of the data with 21 questions: every figure matched the commands; a question outside its topics got "I can't help with that here"; it refused to switch off a protection and to approve messages for you.
 - **Capabilities it needs:**
-  - An Ask panel that answers from the data: *missing*
-  - A list of topics it can answer: *missing*
+  - An Ask panel that answers from the data: *has*, new in piece 8
+  - A list of 14 topics it can answer (funnel, channels, open leads, why a lead was skipped, drafts, what waits for you, open times, bookings, tags, prices, what it learned, test conversations, rule changes): *has*
+  - Every figure in an answer checked against the data before it is shown: *has*; it checks the number, not what the number is attached to
+  - Names in a question replaced by lead codes before the model sees it: *has*
+  - It can only read: it cannot approve, send, book or change a file: *has*
+  - Remembering the earlier questions of the same chat: *missing*; each question stands alone
+  - Whom to follow up first: *missing* until T4
 
 ## 7. Learn
 
@@ -493,14 +500,16 @@ Demo only: running conversations against simulated customers is how the test ver
   - Records given to the reply in a conversation: *missing*
   - Proof that a correction changed later messages: *missing*
 
-### 7.3 Manage what it learned · Not yet
+### 7.3 Manage what it learned · Partly
 
 - **Goal:** the owner can correct the agent's memory, and the agent suggests improvements itself.
 - **Why:** a wrong lesson must be removable, and the owner should not have to notice every pattern.
-- **Effect today:** none; the Memory page is read-only.
+- **Effect today:** in the Ask panel you can ask for a rule change or tell it to remember something; it is saved as a proposal with Accept and Decline. Accepting only records your answer: no rule, plan, wording or memory changes until someone edits the shop's file by hand. The Memory page is still read-only.
 - **Capabilities it needs:**
   - Add, change or delete a memory: *missing*, no build piece covers it
-  - A rule change saved as a proposal you accept or decline: *missing*, part of piece 8
+  - A rule change or a thing to remember saved as a proposal you accept or decline: *has*, new in piece 8
+  - An accepted proposal takes effect (the rule, the plan or the memory really changes): *missing*
+  - The agent proposing a change on its own, without being asked: *missing*
   - A review of its own results (approval rate, blocked messages, test outcomes): *missing*, piece 9
 
 ## What still looks real on the page but is sample content
@@ -511,18 +520,17 @@ Demo only: running conversations against simulated customers is how the test ver
 | The task's flow chart, steps, wording and Settings | Sample content from the demo, not the real plan |
 | "Booked by the agent: 0" | A fixed zero; test bookings are on the Schedule page |
 | "Passed on to you" on the Dashboard | Sample content from the demo |
-| The Ask chat | Sample content from the demo |
 
 ## What comes next
 
-Planned order: piece 8 (being built now), T4, piece 9.
+Planned order: T4 (being built now), then piece 9 if wanted.
 
 | To build | Feature it fills | Status |
 |---|---|---|
 | T3: rules for unhappy, angry and complaining customers; an action per tag; a first message for leads with no messages; a price in a timed message | 3.3, 4.3, 5.4, 6.2 | Built today |
-| Piece 8: ask the agent, as the shop owner; a rule change saved as a proposal | 6.5, 7.3 | Being built now |
-| T4: lead priority in three bands, with a reason line | 2.6 | Planned |
-| Piece 9: review and report | 6.3, 7.3 | Decided after piece 8 |
+| Piece 8: ask the agent, as the shop owner; a rule change saved as a proposal | 6.5, 7.3 | Built today |
+| T4: lead priority in three bands, with a reason line | 2.6 | Being built now |
+| Piece 9: review and report | 6.3, 7.3 | Not decided; piece 8 is done, so it can be decided now |
 
 Waiting for you, not for a build:
 
