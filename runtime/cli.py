@@ -183,7 +183,23 @@ def _add_simulate(sub):
     p.set_defaults(func=run)
 
 
-COMMANDS = [_add_snapshot, _add_check, _add_leads, _add_plan, _add_write, _add_tags, _add_slots, _add_simulate, _add_serve]
+def _add_ask(sub):
+    p = sub.add_parser("ask", help="the Ask panel from the command line: ask as the shop's owner and get an answer from the data "
+                                   "(needs the API key). Leads are printed as tokens, never names. Nothing is sent to a customer")
+    p.add_argument("question", nargs="?", help="the question, in quotes")
+    p.add_argument("--tools", action="store_true", help="print what the read tools return (counts and tokens); call nothing")
+    p.add_argument("--dry-run", action="store_true", help="build the request and run the outgoing check; call nothing, write nothing")
+
+    def run(args):
+        from core import ask
+        if not args.question and not args.tools and not args.dry_run:
+            p.error("give a question, or --tools, or --dry-run")
+        return ask.run(load_shop(args.shop), question=args.question, dry_run=args.dry_run, show_tools=args.tools)
+
+    p.set_defaults(func=run)
+
+
+COMMANDS = [_add_snapshot, _add_check, _add_leads, _add_plan, _add_write, _add_tags, _add_slots, _add_simulate, _add_ask, _add_serve]
 
 
 def main(argv=None):

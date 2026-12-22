@@ -28,6 +28,12 @@ Bound to 127.0.0.1 and nothing else. It serves the files in web/ and these endpo
                                         and answer when the turn is over; the page follows through /api/state
     POST /api/leads/<id>/clear-status   piece T2 (core/tags.py): the user clears that lead's status and complaint flag.
                                         Body: {}. A local row; no model is reached
+    GET  /api/ask/topics                piece 8 (core/ask.py): the topics the Ask panel answers, each with a question to try
+    POST /api/ask                       the user asks as the shop's owner. Body: {"question": ...}. One model call (one
+                                        retry) after the outgoing check; the answer's figures are checked by code. It
+                                        cannot act: the only rows it writes are the model log and a proposal
+    POST /api/proposals/<id>/accept     the user's answer to a proposal. Body: {}. It records the answer and changes
+    POST /api/proposals/<id>/decline    nothing else: no rules file, no playbook, no tag list, no guardrail
 
 A write is answered only when all of these hold (`_write_ok`):
   - the Host header is this server's own address (the same check as every GET);
@@ -46,7 +52,7 @@ import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from core import apikey, approval, bookings, chat, model, tags, writer
+from core import apikey, approval, ask, bookings, chat, model, tags, writer
 from core.shop import ROOT, Shop
 from core.state import state_path, write_state
 
@@ -64,6 +70,8 @@ _BOOKING_CANCEL = re.compile(r"^/api/bookings/([1-9]\d{0,11})/cancel$")
 # "do not contact" tag, and to a reply that waits for approval.
 _LEAD_CHAT = re.compile(r"^/api/leads/c([1-9]\d{0,15})/(say|hand-back|advance|clear-status|confirm-stop|not-a-stop|"
                         r"approve-reply|edit-reply|reject-reply)$")
+_ASK = "/api/ask"                                   # piece 8
+_PROPOSAL = re.compile(r"^/api/proposals/([1-9]\d{0,11})/(accept|decline)$")
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -88,6 +96,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, {"ok": True, **apikey.status(self.shop), "model": model.MODEL})
         if path == "/api/model-log":      # piece 5: what went to the model (tokens and placeholders, no names)
             return self._json(200, {"ok": True, **writer.log_view(self.shop)})
+        if path == _ASK + "/topics":      # piece 8: fixed labels and example questions; no data
+            return self._json(200, {"ok": True, "topics": ask.topics()})
         if path.startswith("/api/"):
             return self.send_error(404)
         if path != "/" and not path.endswith(SERVED_SUFFIXES):
@@ -134,7 +144,8 @@ class Handler(SimpleHTTPRequestHandler):
         found, cancel, write = _MESSAGE_ACTION.match(path), _BOOKING_CANCEL.match(path), _MESSAGE_WRITE.match(path)
         key = path in (_KEY, _KEY + "/test", _KEY + "/remove")
         talk = _LEAD_CHAT.match(path)
-        if not found and not cancel and not write and not key and not talk and path != _BOOKINGS:
+        proposal = _PROPOSAL.match(path)
+        if not found and not cancel and not write and not key and not talk and not proposal and path not in (_BOOKINGS, _ASK):
             return self._refuse(404, "not_found", "No such endpoint")
         try:
             length = int(self.headers.get("Content-Length") or "")
@@ -152,6 +163,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._write(int(write.group(1)), body)
         if talk:
             return self._chat(int(talk.group(1)), talk.group(2), body)
+        if path == _ASK or proposal:
+            return self._ask(body, proposal)
         if not found:
             return self._booking(body, int(cancel.group(1)) if cancel else None)
         if not isinstance(body, dict) or set(body) - {"text", "note"} or any(not isinstance(v, str) for v in body.values()):
@@ -220,6 +233,21 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(200, tags.clear_status(self.shop, customer_id))
             return self._json(200, (chat.hand_back if action == "hand-back" else chat.advance)(self.shop, customer_id))
         except chat.Refused as err:
+            return self._refuse(err.status, err.why, err.message, err.detail)
+
+    # ── the Ask panel (piece 8): answers and proposals. It cannot act; a proposal changes nothing ──
+    def _ask(self, body, proposal):
+        try:
+            if proposal:
+                if body != {}:
+                    return self._refuse(400, "bad_fields", "This takes no fields")
+                return self._json(200, ask.decide(self.shop, int(proposal.group(1)), proposal.group(2) == "accept"))
+            if not isinstance(body, dict) or set(body) != {"question"} or not isinstance(body["question"], str):
+                return self._refuse(400, "bad_fields", "Send the question as the one text field `question`")
+            answer = ask.ask(self.shop, body["question"])
+            answer.pop("answer_tokens", None)        # the page gets the masked answer only
+            return self._json(200, answer)
+        except ask.Refused as err:
             return self._refuse(err.status, err.why, err.message, err.detail)
 
     # ── bookings (piece 4): local rows only, origin typed; nothing is written to MoeGo ──

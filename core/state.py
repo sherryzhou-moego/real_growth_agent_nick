@@ -162,7 +162,7 @@ def schedule_state(schedule, bookings, briefs, clock_time) -> dict:
 
 def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, content=None, actions=None, memory=None,
                 schedule=None, bookings=None, tags=None, tag_labels=None, tag_summary=None, talks=None, chats=None,
-                groomers=None, tag_needs=None, statuses=None, status_labels=None, held=None) -> dict:
+                groomers=None, tag_needs=None, statuses=None, status_labels=None, held=None, proposals=None) -> dict:
     """monitor = the dict in leads.json; con = the snapshot (read-only).
 
     plan = core.planner.evaluate(...) and content = the shop content it used; without them the
@@ -426,6 +426,8 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
         # that go straight to the user by status, and replies that wait. `held_by_status`: leads per rule.
         "needs_you": asks,
         "held_by_status": _count(b["reason"] for l in blocked for b in l["plan"]["blocked"] if b["guardrail"] == "status"),
+        # Piece 8: what the Ask panel was asked to change. A proposal changes nothing; the user accepts or declines it.
+        "proposals": proposals_view(proposals),
         # The shop's memory file (core/memory.py), newest first: the user's edits, rejection reasons and
         # comments. No customer data in it.
         "memory": {
@@ -475,8 +477,28 @@ def _count(items) -> dict:
     return out
 
 
+def proposals_view(rows) -> list:
+    """Piece 8: the Ask panel's proposals for the page, newest first. The text was scrubbed when it was stored."""
+    return [{"id": r["id"], "kind": r["kind"], "change": mask(r["change"]), "reason": mask(r["reason"]),
+             "question": mask(r["question"]), "status": r["status"]} for r in reversed(rows or [])]
+
+
 def write_state(shop: Shop, rebuild_leads=True) -> dict:
     """Refresh leads.json from the snapshot (unless told not to), then write state.json."""
+    state = load_state(shop, rebuild_leads)[0]
+    out = state_path(shop)
+    tmp = out.with_suffix(".json.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump(state, fh, indent=1)
+    os.replace(tmp, out)      # the page never reads a half-written file
+    return state
+
+
+def load_state(shop: Shop, rebuild_leads=True) -> tuple:
+    """(state, monitor): what `write_state` writes and the leads.json it was built from, without writing
+    state.json. Piece 8: the Ask panel's tools read their figures from these two, so an answer and the page
+    cannot disagree."""
     if not shop.snapshot_path.exists():
         raise SystemExit("No snapshot yet. Run: python -m runtime snapshot")
     if rebuild_leads or not leads_path(shop).exists():
@@ -504,14 +526,8 @@ def write_state(shop: Shop, rebuild_leads=True) -> dict:
                             tag_summary=tag_summary, talks={t["customer_id"]: t for t in led.talks()}, chats=chats,
                             groomers=groomers, tag_needs=shop_tags.needs_of(tag_list["tags"] if tag_list else []),
                             statuses=led.statuses(), status_labels=shop_tags.status_labels(shop),
-                            held=led.held(statuses=["held"]))
+                            held=led.held(statuses=["held"]), proposals=led.proposals())
     finally:
         con.close()
         led.close()
-    out = state_path(shop)
-    tmp = out.with_suffix(".json.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        json.dump(state, fh, indent=1)
-    os.replace(tmp, out)      # the page never reads a half-written file
-    return state
+    return state, monitor

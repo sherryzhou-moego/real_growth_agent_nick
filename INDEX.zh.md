@@ -35,6 +35,7 @@
 | `docs/handover/piece-t1-handover.md` | 在以下情况阅读本文件：要改打标签前的消息文本清洗、渠道表（`leads --monitor --by-source`）或历史表（`leads --signals`）（T1）时；或者要开始 T2（重新给线索打标签）或 T4（按历史表定优先级规则）时。 |
 | `docs/handover/piece-t2-handover.md` | 在以下情况阅读本文件：要改标签的具体内容、客户状态和投诉标记、`tags.yaml` 的 `statuses`、`needs`、`action`、`rule` 字段，或线索抽屉里的状态一行（T2）时；或者要开始 T3（让 agent 按标签和状态行动）时。 |
 | `docs/handover/piece-t3-handover.md` | 要改状态、投诉标记或标签规则让 agent 做什么、被扣下的回复、"Needs you" 里的"不要联系"确认、定时消息里的价格，或没有消息的 lead 的第一条消息（T3）时读这篇；开始做给 lead 排序的 T4 时也读。 |
+| `docs/handover/piece-8-handover.md` | 要改 Ask 面板时读：它的读取工具、Ask 调用收到的内容、对答案里数字的检查、提案以及接受提案后的效果、三个 Ask 接口或页面里的聊天（第 8 块）；或者要开始第 T4 块（线索优先级）或第 9 块（回顾和报告）时读。 |
 | `docs/handover/lead-definition-finding.md` | 需要了解“线索”和“已预约”是怎么定义出来、怎么和演示页数字对上的这段经过时读；现行定义在 `growth-agent-runtime/core/leads.py` 的开头。 |
 | `docs/handover/services-research-handover.md` | 只需要服务调研的简短版（行过滤条件、陷阱、关键数量），不想打开完整的 `growth-agent-runtime/docs/services-research.md` 时读。 |
 | **`knowledge/`：agent 知道的、不属于某一家店的知识** | |

@@ -29,6 +29,8 @@ Tables (piece 3a; later pieces add the conversation log, bookings, tags and prop
                    message and system line of a simulated or typed conversation, in time order
   conversations    one row per lead with a conversation: open or ended, how it ended, what it settled
                    (weight, service), and the simulated customer's persona
+  proposals        a change the user asked the Ask panel for (piece 8): proposed, accepted or declined.
+                   A row changes nothing by itself and nothing reads it but the Ask panel
   meta             schema version and the snapshot this ledger belongs to
 
 Rules kept here:
@@ -64,7 +66,7 @@ USER_REJECT = "user: "                 # prefix of timed_messages.reason when th
 REWRITTEN = "rewritten: "              # prefix when a rewrite replaced it (piece 5 writes the new draft)
 BOOKING_ORIGINS = ("simulated", "typed")  # a local booking is never real
 BOOKING_STATUSES = ("booked", "cancelled")
-SCHEMA_VERSION = "10"
+SCHEMA_VERSION = "11"
 # Piece T3 (docs/tag-change-plan.md, changes B and G).
 HELD_STATUSES = ("held", "approved", "rejected", "withdrawn")     # a reply that waits for the user, and how it ended
 STOP_DECISIONS = ("confirmed", "not_a_stop")                      # the user's answer to a "do not contact" tag
@@ -86,6 +88,7 @@ CALL_OUTCOMES = ("written", "ask_owner", "invalid", "refused", "failed", "model_
 
 TAG_CONFIDENCES = ("high", "medium", "low", "")      # '' = the "no signal" row, which claims nothing
 PROPOSAL_STATUSES = ("proposed", "accepted", "declined")
+PROPOSAL_KINDS = ("rule", "memory")      # piece 8: what the Ask panel may propose (plan 1.5: propose_rule, propose_memory)
 # Piece T2 (docs/tag-change-plan.md, changes A and B).
 _TAG_SPECIFICS = {"days": "TEXT NOT NULL DEFAULT ''",            # "sat,sun": a tag that needs times; '' = any day
                   "part_of_day": "TEXT NOT NULL DEFAULT ''",     # morning, afternoon, evening, any or ''
@@ -322,6 +325,16 @@ CREATE TABLE IF NOT EXISTS stop_reviews (           -- piece T3: the user's answ
     decided_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS stop_reviews_lead ON stop_reviews (customer_id);
+CREATE TABLE IF NOT EXISTS proposals (              -- piece 8: a change the Ask panel was asked for. It changes nothing by
+    id INTEGER PRIMARY KEY,                         -- itself: the user accepts or declines it, and accepting only records that
+    kind TEXT NOT NULL CHECK (kind IN {PROPOSAL_KINDS}),        -- rule: a rule, playbook or wording change; memory: a note to remember
+    change TEXT NOT NULL,                           -- the change in plain words; scrubbed, no names
+    reason TEXT NOT NULL DEFAULT '',
+    question TEXT NOT NULL DEFAULT '',              -- what the user asked, scrubbed (leads as tokens)
+    status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN {PROPOSAL_STATUSES}),
+    created_at INTEGER NOT NULL,
+    decided_at INTEGER
+);
 """
 
 
@@ -754,6 +767,31 @@ class Ledger:
         if rows:
             self._wrote()
         return len(rows)
+
+    # ── piece 8: proposals from the Ask panel. A row here changes no rule, no file and no other row ──
+    def proposals(self, status=None) -> list:
+        sql, args = "SELECT * FROM proposals", []
+        if status:
+            sql, args = sql + " WHERE status = ?", [status]
+        return [dict(r) for r in self.con.execute(sql + " ORDER BY id", args)]
+
+    def add_proposal(self, kind, change, reason="", question="") -> int:
+        if kind not in PROPOSAL_KINDS:
+            raise ValueError(f"proposal kind must be one of {PROPOSAL_KINDS}")
+        cur = self.con.execute("INSERT INTO proposals (kind, change, reason, question, created_at) VALUES (?,?,?,?,?)",
+                               (kind, change, reason, question, int(time.time())))
+        self._wrote()
+        return cur.lastrowid
+
+    def decide_proposal(self, proposal_id, accept: bool):
+        """The user's answer to a waiting proposal. Returns the row, or None when it is unknown or already
+        answered. It records the answer and does nothing else."""
+        cur = self.con.execute("UPDATE proposals SET status = ?, decided_at = ? WHERE id = ? AND status = 'proposed'",
+                               ("accepted" if accept else "declined", int(time.time()), proposal_id))
+        if not cur.rowcount:
+            return None
+        self._wrote()
+        return dict(self.con.execute("SELECT * FROM proposals WHERE id = ?", (proposal_id,)).fetchone())
 
     def add_event(self, customer_id, kind, origin, at, reason="") -> int:
         cur = self.con.execute("INSERT INTO lead_events (customer_id, kind, origin, at, reason) VALUES (?,?,?,?,?)",

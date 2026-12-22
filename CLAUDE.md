@@ -40,6 +40,7 @@ From this folder, with the virtual environment (`python3 -m venv .venv && .venv/
 .venv/bin/python -m runtime tags                # lead tags, counts only. --propose: tag list from 200 threads; --approve; --run: tag the leads; --review: 30 to check (--dry-run calls nothing)
 .venv/bin/python -m runtime slots --days 14     # open first-visit times and the backtest, from the snapshot (--service KEY; --book, --cancel: local test bookings)
 .venv/bin/python -m runtime simulate            # conversations with simulated customers (needs the key). --auto-approve: run all to an end; --reset: back to the start; --dry-run, --limit N, --attitude KEY
+.venv/bin/python -m runtime ask "question"      # the Ask panel in the command line (needs the key); leads as tokens. --tools: what the read tools return; --dry-run calls nothing
 .venv/bin/python -m runtime serve               # the page on http://127.0.0.1:8775/ (runs plan first; --port N, --no-rebuild)
 .venv/bin/python -m unittest discover -s tests  # tests; they never touch Redshift or a model (the model client is a stub)
 ```
@@ -79,6 +80,7 @@ core/         code
   conversation.py  the agent's side of a conversation: one incoming message, live tags, the reply call and its actions (reply, book, hand off, opt-out, declined), every reply checked before it is delivered
   simulator.py  `simulate`: the customer simulator, its personas, each lead's own clock, `--auto-approve`, `--reset`
   chat.py       the page's side of a conversation: the user types as a customer (`typed`), hand-back to the simulator, advance one lead
+  ask.py        `ask` and the page's Ask panel: the read tools, one model call, the check on an answer's figures, proposals. It cannot act
   state.py      builds state.json, what the page reads
   serve.py      the local server
 tests/        unit tests; the Redshift runner is stubbed

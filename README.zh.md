@@ -21,7 +21,7 @@
 
 它从外面用到的只有 `../tools/rsq.sh`，即只读的 Redshift 脚本，而且只有 `snapshot` 需要它。
 
-## 现在有什么（方案中的第 1、2a、2b、3a、3b、4、5、6、7a、7b 块、T1、T2 和 T3）
+## 现在有什么（方案中的第 1、2a、2b、3a、3b、4、5、6、7a、7b 块、T1、T2、T3 和第 8 块）
 
 | 部分 | 作用 |
 |---|---|
@@ -60,9 +60,10 @@
 | 预约（4） | 一条预约是账本里的一行，标 `simulated` 或 `typed`，永远不是 `real`，也不往 MoeGo 写任何东西。**同一个时段不能订两次**：护栏拿每条预约去对算出来的空档，账本也拒绝时间重叠。现在的预约要么是手动做的测试（Schedule 页，或 `slots --book`），要么是 agent 在模拟对话里约上的（`simulate`） |
 | `serve` | 页面的本地服务器，只在 127.0.0.1 上。它重建 `leads.json`，跑一次 `plan`，写出 `data/liberty-dog-spa/state.json`，然后提供 `web/` 和页面数据。它接受的写入请求只有四个审批操作、两个预约操作（订一个测试、取消）、保存/测试/移除 API 密钥，以及"写这条草稿"，而且只接受它自己的页面发来的。不向任何客户发送任何东西 |
 | 页面 | `web/index.html`：本地页面，复制自 Nick 的 demo `01-main`。只在本地，永不发布。它显示 agent 跟进的真实线索、它们的状态和数量，以及数据的日期。改了什么见 `web/live-agent-notes.md` |
-| 测试 | 354 个测试（其中 47 个针对 T3：每条状态规则和标签规则（包括替身模型给出相反答案的情况）、被扣下的回复、"Needs you" 的确认、定时消息里的价格、没有消息的 lead 的第一条消息、外发检查对新输入的检查；其中 21 个针对 T2：标签的具体内容和对短语的检查、状态和投诉扫描、账本里的行和清除、`tags.yaml` 的新格式、抽屉的数据；其中 19 个针对 T1：用编造的邮件测文本清洗、渠道表、历史表；其中 21 个针对页面上的对话：以客户身份打字、暂停和交还、三个接口）：只允许 SELECT、公司范围、线索定义、页面数据（`state.json`）、本地服务器、每一条护栏（放行和拦截两个方向）、账本、plan、每个审批操作和接口连同它们的拒绝情况，空档、回测、预约和"不能重复预约"护栏，外发检查、API 密钥文件、用替身代替模型的写草稿流程，标签清单、打标签和页面数据里的标签，以及对话：价格查询、价格护栏、agent 的每个动作、STOP 和投诉的路径、实时标签、模拟器的运行和 `--reset` |
+| Ask 面板（8） | 页面右侧的聊天（“Ask”），以及命令行里的 `ask "问题"`：你以店主身份提问，agent 根据数据回答。代码先运行 11 个读取工具（漏斗和渠道表、历史表、任务里的线索（用代号）、草稿、“Needs you”、可预约时间、本地预约、标签和状态、记忆、模拟结果、提案；再加上你点名的线索的卡片），模型调用一次来组织答案，然后代码检查：任何工具结果里都没有的数字不会显示。你输入的名字在发出前会换成线索代号；页面再把名字放回去。它不能执行动作：不批准、不发送、不预约、不改任何东西。你提出的修改会存成一条提案，带 Accept 和 Decline；接受只记录你的决定，不改任何文件。新线索跟进以外的问题会得到 “I can't help with that here”。细节：`docs/handover/piece-8-handover.md` |
+| 测试 | 383 个测试（其中 29 个针对第 8 块：每个 Ask 工具、Ask 调用收到的内容、对它的外发检查、工具没返回过的数字、数据答不了的问题、想执行动作的替身模型、存下但未应用的提案、各接口；其中 47 个针对 T3：每条状态规则和标签规则（包括替身模型给出相反答案的情况）、被扣下的回复、"Needs you" 的确认、定时消息里的价格、没有消息的 lead 的第一条消息、外发检查对新输入的检查；其中 21 个针对 T2：标签的具体内容和对短语的检查、状态和投诉扫描、账本里的行和清除、`tags.yaml` 的新格式、抽屉的数据；其中 19 个针对 T1：用编造的邮件测文本清洗、渠道表、历史表；其中 21 个针对页面上的对话：以客户身份打字、暂停和交还、三个接口）：只允许 SELECT、公司范围、线索定义、页面数据（`state.json`）、本地服务器、每一条护栏（放行和拦截两个方向）、账本、plan、每个审批操作和接口连同它们的拒绝情况，空档、回测、预约和"不能重复预约"护栏，外发检查、API 密钥文件、用替身代替模型的写草稿流程，标签清单、打标签和页面数据里的标签，以及对话：价格查询、价格护栏、agent 的每个动作、STOP 和投诉的路径、实时标签、模拟器的运行和 `--reset` |
 
-只有在你保存了密钥、并且要求写草稿、点了 Test，运行 `tags --propose`、`tags --run`、`simulate`，或在页面里使用线索的 Chat 标签页或 "Deliver to the simulated customer" 时，才会调用模型；测试从不调用模型。没有任何东西会自动从 Redshift 拉数据：想看更新的数据，就再手动运行一次 `snapshot`。
+只有在你保存了密钥、并且要求写草稿、点了 Test，运行 `tags --propose`、`tags --run`、`simulate`，在页面里使用线索的 Chat 标签页或 "Deliver to the simulated customer"，或在 Ask 面板里（或用 `ask`）提问时，才会调用模型；测试从不调用模型。没有任何东西会自动从 Redshift 拉数据：想看更新的数据，就再手动运行一次 `snapshot`。
 
 ## 怎么运行
 
@@ -78,11 +79,13 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # 只需第
 .venv/bin/python -m runtime tags
 .venv/bin/python -m runtime slots --days 14
 .venv/bin/python -m runtime simulate --dry-run
+.venv/bin/python -m runtime ask --dry-run
 .venv/bin/python -m runtime serve
 .venv/bin/python -m unittest discover -s tests
 ```
 
 - `simulate` 让模拟顾客开始对话，需要 API 密钥。`simulate --dry-run` 只显示会模拟哪些线索（只有计数）。`simulate --auto-approve` 把每个模拟线索跑到结束；`--limit 2` 只跑两个线索，`--attitude complains` 只跑该态度的线索。`simulate --reset` 把模拟恢复到起点。见下面的“对话”。
+- `ask "How many leads booked?"` 以店主身份向 agent 提问，打印答案，线索用代号表示，不出现名字；它需要 API 密钥，每个问题约 5 美分。`ask --tools` 打印读取工具返回的内容（数量和代号），不调用模型。`ask --dry-run` 构建请求并运行外发检查，不调用模型，不写入任何内容。
 - `snapshot` 大约要 25 分钟。它先生成一个新文件，所有表都成功后才替换旧文件，所以中途失败不会破坏上一次的快照。失败后用 `snapshot --resume` 只拉还缺的表。
 - `snapshot --only customers,pets` 只刷新指定的表。`snapshot --list` 列出表名。
 - 如果报 SSO 或 token 错误，先运行 `aws sso login --profile moego` 再重试。
@@ -169,7 +172,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # 只需第
 - 页面显示主人的名字（不含姓）、宠物的名字和品种，以及消息正文。它从不显示姓、电话或邮箱；消息里的电话号码和邮箱地址会被替换成 `[phone]` 和 `[email]`。
 - 页面每 3 秒向服务器问一次有没有变化，所以新的 `state.json` 不用刷新就会出现。想看到更新的店铺数据，要先手动再跑一次 `snapshot`，再重启 `serve`。
 - 线索、他们的消息和所有数量都标着 `real`。agent 的草稿标着 `simulated`，不计入真实数量。没有发送过任何东西，批准过的草稿也一样。
-- 仍是 demo 自己的内容：Ask 聊天、任务的步骤和 Settings，以及 Dashboard 上的 “Passed on to you”。
+- 右上角的 Ask 按钮打开 Ask 面板（第 8 块；如果 `serve` 是之前启动的，先重启）。点一个主题或输入问题；你提出的修改会作为提案出现在聊天下方，带 Accept 和 Decline。聊天只保存在页面里：刷新后清空，提案会保留。
+- 仍是 demo 自己的内容：任务的步骤和 Settings，以及 Dashboard 上的 “Passed on to you”。
 - 改代码之前启动的 `serve` 会继续跑旧代码：先停掉，再重新启动。
 
 ## 本地数据是真实数据

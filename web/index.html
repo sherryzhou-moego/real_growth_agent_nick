@@ -2282,6 +2282,11 @@
   .la-box { width: 100%; min-height: 34px; padding: 8px 11px; border-radius: 8px; border: 1px solid var(--n-300); background: var(--n-0); font: inherit; font-size: 13px; line-height: 18px; color: var(--n-900); resize: vertical; }
   .la-box:focus { outline: 2px solid var(--brand-200); border-color: var(--brand-600); }
   .la-hint { font-size: 12px; line-height: 16px; color: var(--n-600); }
+  /* 03-live-agent (piece 8): the Ask panel's topics, notes and proposals */
+  .lo-topics { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .lo-note { display: block; margin-top: 6px; font-size: 12px; line-height: 16px; color: var(--n-600); }
+  .lo-prop { flex: 1 1 100%; display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; border-radius: 12px; border: 1px solid var(--n-300); background: var(--n-0); font-size: 13px; line-height: 18px; color: var(--n-900); }
+  .chat-replies { max-height: 46vh; overflow-y: auto; }
   .la-err { padding: 7px 10px; border-radius: 8px; background: var(--danger-50); color: var(--danger-700); font-size: 12.5px; line-height: 17px; font-weight: 600; }
   .la-done { padding: 8px 11px; border-radius: 10px; font-size: 12.5px; line-height: 17px; background: var(--n-200); color: var(--n-800); gap: 3px; }
   .la-done.approved { background: var(--success-50); color: var(--success-600); }
@@ -3285,6 +3290,67 @@
       const r = await fetch(url, body === undefined ? { cache: 'no-store' } : { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       return await r.json();
     } catch (err) { return null; }
+  }
+  /* ── 03-live-agent (piece 8): the Ask panel. The chat on the right is the user as the shop's owner asking the agent.
+     POST /api/ask { question } → { answer, topic_label, leads, proposal } (core/ask.py): one model call, figures checked by
+     code, first names put in by the server, text masked. The panel cannot act: a change the user asks for comes back as a
+     proposal, listed from state.json → `proposals` with Accept and Decline (POST /api/proposals/<id>/accept | decline).
+     Accepting records the answer and changes no file. The demo's own chat script (chatAsk, the rule talk) is never reached. */
+  const LIVE_OWNER = { busy: false, topics: null, intro: false, note: null };
+  const liveOwnerTopics = () => `Ask me about your new-lead follow-up. I answer from your data, and say so when the data cannot answer. I can’t act for you: a change you ask for is saved as a proposal that you accept or decline.<span class="lo-topics">${(LIVE_OWNER.topics || []).map(t => `<button class="cr ask" data-lask="${esc(t.key)}" type="button" title="${esc(t.example)}">${esc(t.label)}</button>`).join('')}</span>`;
+  async function liveOwnerLoad() {
+    const a = await liveJson('/api/ask/topics');
+    if (!a || !a.ok) return;
+    LIVE_OWNER.topics = a.topics;
+    if (!LIVE_OWNER.intro) { LIVE_OWNER.intro = true; state.chat.msgs.unshift({ me: false, html: liveOwnerTopics() }); }
+    render();
+  }
+  async function liveOwnerAsk(text) {
+    if (LIVE_OWNER.busy) return;
+    chatMe(text);
+    if (!LIVE.key.set) { state.chat.msgs.push({ me: false, html: 'No API key yet, so I cannot answer. Add one on the Memory page, under Settings.' }); render(); return; }
+    LIVE_OWNER.busy = true; state.chat.typing = true; render();
+    const a = await liveJson('/api/ask', { question: text });
+    LIVE_OWNER.busy = false; state.chat.typing = false;
+    let html;
+    if (!a) html = 'The server did not answer. Is <code>serve</code> still running?';
+    else if (!a.ok) html = esc([a.error, ...(a.detail || [])].filter(Boolean).join(' · '));
+    else {
+      const who = (a.leads || []).filter(l => l.first_name).slice(0, 6).map(l => `<button class="btn btn-secondary btn-sm" data-lawho="${esc(l.lead_id)}" type="button">Open ${esc(l.first_name)}</button>`).join('');
+      html = esc(a.answer).replace(/\n/g, '<br>')
+        + (a.proposal ? `<span class="lo-note">Saved as proposal ${a.proposal.id}. Accept or decline it below; nothing changes until then.</span>` : '')
+        + (who ? `<span class="lo-topics">${who}</span>` : '')
+        + (a.topic_label ? `<span class="lo-note">Topic: ${esc(a.topic_label)}</span>` : '');
+    }
+    state.chat.msgs.push({ me: false, html });
+    if (!state.chat.open) state.chat.unread++;
+    await liveFetch();
+    render();
+  }
+  async function liveOwnerDecide(id, what) {
+    if (LIVE_OWNER.busy) return;
+    LIVE_OWNER.busy = true; render();
+    const a = await liveJson(`/api/proposals/${id}/${what}`, {});
+    LIVE_OWNER.busy = false;
+    LIVE_OWNER.note = a && a.ok ? (what === 'accept' ? `Proposal ${id} accepted. It is recorded; no rules file changed.` : `Proposal ${id} declined.`) : (a ? a.error : 'The server did not answer.');
+    await liveFetch();
+    render();
+  }
+  // The foot of the chat: the proposals that wait, how the others were answered, and one way back to the topics.
+  function liveOwnerFoot() {
+    const all = (LIVE.state && LIVE.state.proposals) || [], off = LIVE_OWNER.busy ? ' disabled' : '';
+    const n = s => all.filter(p => p.status === s).length;
+    const rows = all.filter(p => p.status === 'proposed').map(p => `
+      <div class="lo-prop">
+        <span class="lo-note">Proposal ${p.id} · ${p.kind === 'memory' ? 'something to remember' : 'a rule change'} · waiting for you</span>
+        <span>${esc(p.change)}</span>
+        ${p.reason ? `<span class="lo-note">Why: ${esc(p.reason)}</span>` : ''}
+        <span class="lo-topics"><button class="btn btn-primary btn-sm" data-lprop="accept:${p.id}" type="button"${off}>Accept</button><button class="btn btn-secondary btn-sm" data-lprop="decline:${p.id}" type="button"${off}>Decline</button></span>
+        <span class="lo-note">Accepting records your decision. It changes no rules file, and no proposal can switch a guardrail off.</span>
+      </div>`).join('');
+    const done = n('accepted') + n('declined') ? `<span class="lo-note">Proposals answered: ${n('accepted')} accepted, ${n('declined')} declined.</span>` : '';
+    const note = LIVE_OWNER.note ? `<span class="lo-note">${esc(LIVE_OWNER.note)}</span>` : '';
+    return `${rows}${note}${done}${LIVE_OWNER.busy ? '' : '<button class="cr ask" data-ltopics="1" type="button">What can I ask?</button>'}`;
   }
   async function liveKeyLoad() {
     const a = await liveJson('/api/key');
@@ -5586,6 +5652,7 @@
   // Something typed in the chat. During a set-up (a conversation, or just the panel) it is a rule for that task.
   // Otherwise: a question gets its answer; anything else is a rule to remember.
   function chatSubmit(text) {
+    if (LIVE_OWNER) { liveOwnerAsk(text); return; }      // 03-live-agent (piece 8): the live Ask panel answers; the demo's script below is never reached
     const c = state.chat;
     if (buildHear.wants(text)) { chatMe(text); buildHear(text); return; } /* BLOCKS */
     const id = c.convo ? c.convo.id : state.panel;
@@ -8077,11 +8144,11 @@
 
     // Quick replies: the ones the conversation offers; with no conversation going, the preset questions for this moment.
     const asks = c.replies.length || c.convo || c.typing ? [] : Object.keys(ASKS).filter(k => ASKS[k].show());
-    setHtml(document.getElementById('chatReplies'),
-      c.replies.map((r, i) => `<button class="cr ${r.main ? 'main' : ''} ${r.quiet ? 'quiet' : ''}" data-reply="${i}" type="button">${r.label}${r.rec ? '<span class="cr-rec">Recommended</span>' : ''}</button>`).join('') +
-      asks.map(k => `<button class="cr ask" data-ask="${k}" type="button">${ASKS[k].q}</button>`).join(''));
-    document.getElementById('chatInput').placeholder = c.convo || state.panel ? 'Type an answer, or tell me a rule…' : 'Ask a question, or tell me a rule…';
-    const sig = `${c.msgs.length}:${c.typing}:${c.open}:${c.replies.length}:${asks.length}`;
+    // 03-live-agent (piece 8): the foot is the live Ask panel's (waiting proposals, "What can I ask?"); the demo's quick replies and preset questions are not drawn.
+    const foot = liveOwnerFoot();
+    setHtml(document.getElementById('chatReplies'), foot);
+    document.getElementById('chatInput').placeholder = 'Ask about your leads, or ask for a rule change…';
+    const sig = `${c.msgs.length}:${c.typing}:${c.open}:${foot.length}:${asks.length}`;
     if (log.dataset.sig !== sig) { log.dataset.sig = sig; log.scrollTop = log.scrollHeight; }
   }
 
@@ -9586,6 +9653,10 @@
       render(); return;
     }
     if ((t = hit('[data-ask]'))) { chatMe(ASKS[t.dataset.ask].q); chatAsk(t.dataset.ask); render(); return; }
+    // 03-live-agent (piece 8): the Ask panel's topics and proposals
+    if ((t = hit('[data-lask]'))) { const topic = (LIVE_OWNER.topics || []).find(x => x.key === t.dataset.lask); if (topic) liveOwnerAsk(topic.example); return; }
+    if (hit('[data-ltopics]')) { state.chat.msgs.push({ me: false, html: liveOwnerTopics() }); render(); return; }
+    if ((t = hit('[data-lprop]'))) { const [what, id] = t.dataset.lprop.split(':'); liveOwnerDecide(Number(id), what); return; }
 
     // The settings panel: open it on its own, change a setting, remove a rule, its two buttons
     if ((t = hit('[data-settings]'))) { openPanel(t.dataset.settings); render(); return; }
@@ -9796,6 +9867,7 @@
   liveStart();
   livePoll();
   liveKeyLoad();      // 03-live-agent (piece 5): is an API key set? Only that, never the key
+  liveOwnerLoad();    // 03-live-agent (piece 8): the Ask panel's topics list
   if (okView) { goTo(startView); render(); }
 })();
 </script>

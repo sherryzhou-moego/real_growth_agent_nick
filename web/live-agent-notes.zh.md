@@ -215,6 +215,26 @@ Schedule 标签现在是预约状态页。它的数据是 `state.json` → `sche
 
 页面上没有的：编辑标签的动作或规则、编辑文本用的输入框、用户对停止标签的回答历史。
 
+## 第 8 块（2026 年 12 月 22 日）：Ask 面板
+
+在 `web/index.html` 里搜索 `piece 8`（6 处标记）。右侧由 “Ask” 按钮打开的聊天，现在是真正的 Ask 面板：用户以店主身份提问，由服务器回答（`../docs/handover/piece-8-handover.md`）。演示里按脚本走的聊天（`chatAsk`、`ASKS`、规则对话、设置对话）还在文件里，但永远不会被执行到。
+
+| 部分 | 位置和做法 |
+|---|---|
+| 状态 | `LIVE_OWNER = { busy, topics, intro, note }`，在 `liveKeyLoad` 旁边。消息用的是演示自己的 `state.chat.msgs`，所以聊天只保存在页面里：刷新后就清空 |
+| 主题 | 启动时 `liveOwnerLoad()` 读取 `GET /api/ask/topics`，在聊天最上面放一条消息：面板能做什么，然后每个主题一个按钮（`data-lask="<key>"`），由 `liveOwnerTopics()` 画出。点一下就提问该主题的示例问题。底部的 “What can I ask?”（`data-ltopics`）会再加一次这个清单 |
+| 提问 | `chatSubmit(text)` 现在只调用 `liveOwnerAsk(text)`。它加上用户的气泡，显示输入中的点，用 `{ question }` 请求 `POST /api/ask`，再加上答案。没有密钥时它会说明，并且不发请求。服务器的拒绝会作为气泡的文字显示 |
+| 一个答案 | `answer`（服务器已在线索代号旁放上名字并打码；页面用 `esc()` 处理，并把换行变成 `<br>`），有提案时接着是 “Saved as proposal N”，答案涉及的每条线索一个 “Open <名字>” 按钮（`data-lawho`，最多 6 个），最后是主题 |
+| 提案 | `liveOwnerFoot()` 根据 `state.json` → `proposals` 画聊天的底部：每条等待中的提案带它的文字、原因、Accept 和 Decline（`data-lprop="accept:<id>"`、`"decline:<id>"`），然后一行说明接受和拒绝了多少条。`liveOwnerDecide(id, what)` 用 `{}` 请求 `POST /api/proposals/<id>/accept` 或 `/decline` |
+| 样式 | `.lo-topics`、`.lo-note`、`.lo-prop`，以及 `.chat-replies` 的最大高度 |
+| 数据 | `state.json` → 顶层 `proposals`，最新的在前：`id`、`kind`（rule 或 memory）、`change`、`reason`、`question`、`status`（proposed、accepted、declined）。没有名字：服务器已清洗并打码 |
+
+`renderChat()` 不再画演示的快捷回复和预设问题：底部是 `liveOwnerFoot()`。输入框的占位文字是 “Ask about your leads, or ask for a rule change…”。
+
+页面里没有：刷新后的聊天历史、带文字的已回答提案清单（只显示数量）、接受前修改提案。
+
+仍是演示自己的内容：任务的流程图、步骤、文案和 Settings，以及 Dashboard 上的 "Passed on to you"。
+
 ## 预览
 
 在 `growth-agent-runtime/` 下运行 `python -m runtime serve`，然后打开 `http://127.0.0.1:8775/`。改代码之前启动的 `serve` 仍在跑旧代码（页面是从磁盘读的，服务器不是）：要重启它。在 Claude Code 里：`../../.claude/launch.json` 的 `growth-agent-web` 运行的是同一条命令。

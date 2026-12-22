@@ -215,6 +215,26 @@ Search `piece T3` in `web/index.html`.
 
 Not in the page: editing a tag's action or rule, a field for the edit text, the history of the user's answers to stop tags.
 
+## Piece 8 (December 22, 2026): the Ask panel
+
+Search `piece 8` in `web/index.html` (6 marked places). The chat on the right, opened by the "Ask" button, is now the live Ask panel: the user asks as the shop's owner and the server answers (`../docs/handover/piece-8-handover.md`). The demo's scripted chat (`chatAsk`, `ASKS`, the rule talk, the set-up conversations) is still in the file and is never reached.
+
+| Part | Where and how |
+|---|---|
+| State | `LIVE_OWNER = { busy, topics, intro, note }`, next to `liveKeyLoad`. The messages are the demo's own `state.chat.msgs`, so the chat is kept in the page only: a reload empties it |
+| Topics | `liveOwnerLoad()` at start-up reads `GET /api/ask/topics` and puts one message on top of the chat: what the panel does, then one button per topic (`data-lask="<key>"`), drawn by `liveOwnerTopics()`. A click asks that topic's example question. "What can I ask?" in the foot (`data-ltopics`) adds the list again |
+| Asking | `chatSubmit(text)` now only calls `liveOwnerAsk(text)`. It adds the user's bubble, shows the typing dots, posts `POST /api/ask` with `{ question }`, and adds the answer. With no key it says so and posts nothing. A refusal by the server is shown as the bubble's text |
+| An answer | `answer` (the server put first names beside lead tokens and masked it; the page puts it through `esc()` and turns line breaks into `<br>`), then "Saved as proposal N" when there is one, one "Open <first name>" button per lead of the answer (`data-lawho`, at most 6), and the topic |
+| Proposals | `liveOwnerFoot()` draws the foot of the chat from `state.json` → `proposals`: each waiting one with its text, the reason, Accept and Decline (`data-lprop="accept:<id>"`, `"decline:<id>"`), then a line with how many were accepted and declined. `liveOwnerDecide(id, what)` posts `POST /api/proposals/<id>/accept` or `/decline` with `{}` |
+| Styles | `.lo-topics`, `.lo-note`, `.lo-prop`, and a maximum height on `.chat-replies` |
+| The data | `state.json` → top-level `proposals`, newest first: `id`, `kind` (rule or memory), `change`, `reason`, `question`, `status` (proposed, accepted, declined). No names: the server scrubbed and masked the text |
+
+`renderChat()` no longer draws the demo's quick replies or preset questions: the foot is `liveOwnerFoot()`. The input's placeholder is "Ask about your leads, or ask for a rule change…".
+
+Not in the page: the chat's history after a reload, a list of the answered proposals with their text (only their count shows), editing a proposal before accepting it.
+
+Still the demo's own content: the task's flow chart, steps, wording and Settings, "Passed on to you" on the Dashboard.
+
 ## Preview
 
 `python -m runtime serve` from `growth-agent-runtime/`, then `http://127.0.0.1:8775/`. A `serve` started before a code change still runs the old code (the page is read from disk, the server is not): restart it. From Claude Code: the `growth-agent-web` entry in `../../.claude/launch.json` runs the same command.

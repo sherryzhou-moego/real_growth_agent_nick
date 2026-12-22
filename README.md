@@ -21,7 +21,7 @@ Everything the project needs is here, so the folder can be handed over as one pi
 
 The only thing it uses from outside is `../tools/rsq.sh`, the read-only Redshift script, and only `snapshot` needs it.
 
-## What exists now (pieces 1, 2a, 2b, 3a, 3b, 4, 5, 6, 7a, 7b, T1, T2 and T3 of the plan)
+## What exists now (pieces 1, 2a, 2b, 3a, 3b, 4, 5, 6, 7a, 7b, T1, T2, T3 and 8 of the plan)
 
 | Part | What it does |
 |---|---|
@@ -60,9 +60,10 @@ The only thing it uses from outside is `../tools/rsq.sh`, the read-only Redshift
 | Bookings (4) | A booking is a row in the ledger, marked `simulated` or `typed`, never `real`, and nothing is written to MoeGo. **The same slot cannot be booked twice**: a guardrail checks every booking against the computed open slots and the ledger refuses an overlap. A booking is a test made by hand (the Schedule page, or `slots --book`) or one the agent made in a simulated conversation (`simulate`) |
 | `serve` | The local server for the page, on 127.0.0.1 only. It rebuilds `leads.json`, runs `plan`, writes `data/liberty-dog-spa/state.json`, then serves `web/` and the page's data. Its only write requests are the four approval actions, the two booking actions (book a test, cancel), saving, testing or removing the API key, and "write this draft", accepted from its own page only. It sends nothing to a customer |
 | Page | `web/index.html`: the local page, copied from the Nick demo `01-main`. Local only, never published. It shows the real leads the agent works on, their states and counts, and the date the data is from. What was changed: `web/live-agent-notes.md` |
-| Tests | 354 tests (47 of them for piece T3: each status and tag rule, also when the stand-in model answers the opposite, held replies, the "Needs you" confirmation, the price in a timed message, the first message for a lead with no messages, the outgoing check on the new inputs; 21 of them for piece T2: a tag's specifics and the checks on a phrase, the status and the complaint scan, the ledger rows and clearing, the new `tags.yaml` format, the drawer's data; 19 of them for piece T1: text cleaning on made-up emails, the channel table, the history table; 21 of them for the page's conversations: typing as a customer, pause and hand-back, the three endpoints): the SELECT-only rule, the company scope, the lead definitions, the page's data (`state.json`), the local server, every guardrail (allowed and blocked), the ledger, the plan, every approval action and endpoint with its refusals, open slots, the backtest, bookings and the double-booking guardrail, the outgoing check, the API key file and the model's writing with a stand-in for the model, the tag list, the tagger and the tags in the page's data, and the conversations: the price lookup, the price guardrail, each of the agent's actions, the STOP and complaint paths, live tags, the simulator's run and `--reset` |
+| Ask panel (8) | The chat on the right of the page ("Ask"), and `ask "question"` in the command line: you ask as the shop's owner, the agent answers from the data. Code runs 11 read tools first (the funnel and the channel table, the history table, the task's leads as tokens, drafts, "Needs you", open times, local bookings, tags and statuses, memory, simulated results, proposals; plus the card of a lead you name), one model call words the answer, and code checks it: a figure that is in no tool result is not shown. Names you type are replaced by lead tokens before anything leaves; the page puts first names back. It cannot act: it approves, sends, books and changes nothing. A change you ask for is saved as a proposal with Accept and Decline; accepting records your decision and changes no file. Anything outside the new-lead follow-up gets "I can't help with that here". Details: `docs/handover/piece-8-handover.md` |
+| Tests | 383 tests (29 of them for piece 8: each Ask tool, what the Ask call receives, the outgoing check on it, a figure no tool returned, a question the data cannot answer, a stand-in model that tries to act, a proposal stored and not applied, the endpoints; 47 of them for piece T3: each status and tag rule, also when the stand-in model answers the opposite, held replies, the "Needs you" confirmation, the price in a timed message, the first message for a lead with no messages, the outgoing check on the new inputs; 21 of them for piece T2: a tag's specifics and the checks on a phrase, the status and the complaint scan, the ledger rows and clearing, the new `tags.yaml` format, the drawer's data; 19 of them for piece T1: text cleaning on made-up emails, the channel table, the history table; 21 of them for the page's conversations: typing as a customer, pause and hand-back, the three endpoints): the SELECT-only rule, the company scope, the lead definitions, the page's data (`state.json`), the local server, every guardrail (allowed and blocked), the ledger, the plan, every approval action and endpoint with its refusals, open slots, the backtest, bookings and the double-booking guardrail, the outgoing check, the API key file and the model's writing with a stand-in for the model, the tag list, the tagger and the tags in the page's data, and the conversations: the price lookup, the price guardrail, each of the agent's actions, the STOP and complaint paths, live tags, the simulator's run and `--reset` |
 
-A model is called only when you saved a key and ask for a draft, press Test, run `tags --propose`, `tags --run` or `simulate`, or use a lead's Chat tab or "Deliver to the simulated customer" in the page; the tests never call one. Nothing pulls from Redshift on its own: to see newer data, run `snapshot` again by hand.
+A model is called only when you saved a key and ask for a draft, press Test, run `tags --propose`, `tags --run` or `simulate`, use a lead's Chat tab or "Deliver to the simulated customer" in the page, or ask a question in the Ask panel (or with `ask`); the tests never call one. Nothing pulls from Redshift on its own: to see newer data, run `snapshot` again by hand.
 
 ## How to run
 
@@ -78,11 +79,13 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # first tim
 .venv/bin/python -m runtime tags
 .venv/bin/python -m runtime slots --days 14
 .venv/bin/python -m runtime simulate --dry-run
+.venv/bin/python -m runtime ask --dry-run
 .venv/bin/python -m runtime serve
 .venv/bin/python -m unittest discover -s tests
 ```
 
 - `simulate` plays the simulated customers and needs the API key. `simulate --dry-run` only shows who would be simulated, as counts. `simulate --auto-approve` runs every simulated lead to an end; `--limit 2` plays two leads, `--attitude complains` only the leads with that attitude. `simulate --reset` puts the simulation back to its start. See "Conversations" below.
+- `ask "How many leads booked?"` asks the agent as the shop's owner and prints the answer with leads as tokens, never names; it needs the API key and costs about 5 US cents a question. `ask --tools` prints what the read tools return (counts and tokens) and calls nothing. `ask --dry-run` builds the request and runs the outgoing check, calls nothing and writes nothing.
 - `snapshot` takes about 25 minutes. It builds a new file and swaps it in only when every table succeeded, so a failed run keeps the previous snapshot. After a failure, `snapshot --resume` pulls only the tables that are still missing.
 - `snapshot --only customers,pets` refreshes some tables. `snapshot --list` shows the table names.
 - If it fails with an SSO or token error, run `aws sso login --profile moego` and try again.
@@ -169,7 +172,8 @@ One action per draft: a second one is refused. If a guardrail blocks the lead by
 - The page shows the owner's first name, the pet's name and breed, and message text. It never shows a last name, a phone or an email; phone numbers and email addresses inside a message are replaced with `[phone]` and `[email]`.
 - The page asks the server for changes every 3 seconds, so a new `state.json` shows up without a reload. It shows newer shop data only after a new hand-run `snapshot` and a restart of `serve`.
 - Leads, their messages and every count are marked `real`. The agent's drafts are marked `simulated` and are kept out of the real counts. Nothing has been sent, approved drafts included.
-- Still the demo's own content: the Ask chat, the task's steps and Settings, and "Passed on to you" on the Dashboard.
+- The Ask button on the top right opens the Ask panel (piece 8; restart `serve` if it was started before). Click a topic or type a question; a change you ask for appears under the chat as a proposal with Accept and Decline. The chat is kept in the page only: a reload empties it, the proposals stay.
+- Still the demo's own content: the task's steps and Settings, and "Passed on to you" on the Dashboard.
 - A `serve` that was started before a code change keeps running the old code: stop it and start it again.
 
 ## The local data is real
