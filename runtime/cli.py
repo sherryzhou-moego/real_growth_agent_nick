@@ -109,7 +109,20 @@ def _add_slots(sub):
     p.set_defaults(func=run)
 
 
-COMMANDS = [_add_snapshot, _add_check, _add_leads, _add_plan, _add_slots, _add_serve]
+def _add_write(sub):
+    p = sub.add_parser("write", help="the model writes the waiting drafts that still have the placeholder wording, and "
+                                     "rewrites the ones you commented on. Needs the API key saved in the page. Nothing is sent")
+    p.add_argument("--dry-run", action="store_true", help="build each request and run the outgoing check; call nothing, write nothing")
+    p.add_argument("--limit", type=int, help="at most this many drafts")
+
+    def run(args):
+        from core import writer
+        return writer.run(load_shop(args.shop), dry_run=args.dry_run, limit=args.limit)
+
+    p.set_defaults(func=run)
+
+
+COMMANDS = [_add_snapshot, _add_check, _add_leads, _add_plan, _add_write, _add_slots, _add_serve]
 
 
 def main(argv=None):

@@ -32,6 +32,7 @@ from zoneinfo import ZoneInfo
 from core import guardrails
 from core.content import render
 from core.memory import FILE_NAME as MEMORY_FILE
+from core.model import MODEL as MODEL_NAME
 from core.leads import CLOSED_STATES, LEAD_SOURCES, MESSAGE_CODES, OPEN_STATES
 from core.shop import Shop
 
@@ -106,7 +107,7 @@ def message_state(m) -> tuple:
     """(word, sentence) for what stands with a timed message, for the page (piece 3b)."""
     reason = m["reason"] or ""
     if m["status"] == "draft":
-        return (("rewrite", "You asked for a rewrite. It stays a draft until the agent can rewrite it (a later version)")
+        return (("rewrite", "You asked for a rewrite. The agent writes a new draft, which then waits for your approval again")
                 if m.get("rewrite_requested") else ("draft", "Draft waiting for your approval"))
     if m["status"] == "approved":
         return "approved", "Approved by you. Not delivered: there is no customer simulator yet, and nothing is ever sent"
@@ -235,6 +236,11 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
                     "awaiting_rewrite": bool(m.get("rewrite_requested")), "edited": m.get("original_text") is not None,
                     "original_text": fill(m["original_text"]) if m.get("original_text") is not None else None,
                     "note": mask(acts[-1]["note"]) if acts else "",
+                    # Piece 5: the model's one-line reason (or why it asks the owner), and what the model may
+                    # still do with this draft: "first" (it has the placeholder wording), "rewrite" or "".
+                    "agent_note": mask(m.get("agent_note") or ""),
+                    "can_write": ("" if m["status"] != "draft" else "rewrite" if m.get("rewrite_requested")
+                                  else "first" if m["written_by"] == "template" else ""),
                     # A draft a guardrail blocks now: it cannot be approved, and `plan` withdraws it at its next run.
                     "blocked": lead_plan["blocked"] if m["status"] in ("draft", "approved") else [],
                     "actions": [{"action": a["action"], "actor": a["actor"], "origin": a["origin"],
@@ -344,6 +350,11 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
         "schedule": schedule_state(schedule, bookings,
                                    {l["customer_id"]: (l["first_name"], l["pets"][0]["name"] if l["pets"] else "") for l in leads},
                                    clock_time),
+        # Piece 5: which model writes, and the master switch for real message text. Never the API key:
+        # the page asks GET /api/key, which answers only "set" and the last four characters.
+        "model": {"name": MODEL_NAME, "use_message_text": shop.use_message_text,
+                  "written_by": _count(q["written_by"] for q in queue),
+                  "to_write": sum(1 for q in queue if q["can_write"] and not q["blocked"])},
         "playbook": [{"id": s.id, "label": s.label, "channel": s.channel, "after": s.after, "wait_minutes": s.wait_minutes}
                      for s in (content.steps if content else ())],
         "guardrails": {

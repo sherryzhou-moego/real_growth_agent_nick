@@ -119,6 +119,24 @@ The Schedule tab is now the booking status page. Its data is `state.json` → `s
 
 A test booking is marked "typed". The page never lists the shop's real appointments. The service is the one `schedule.service` names (`rules.yaml`, `booking.list_service`): the page has no service picker yet.
 
+## Piece 5 (December 22, 2026): the model writes, and the API key
+
+The page can now have the model write a draft, and holds the API key setting. New requests: `GET /api/key`, `POST /api/key`, `/api/key/test`, `/api/key/remove`, `POST /api/messages/<id>/write`, `GET /api/model-log` (`core/serve.py`, `core/writer.py`, `core/apikey.py`; see `../docs/handover/piece-5-handover.md`). Search `index.html` for `piece 5` (11 marked places) and the names below. CSS classes start with `lk-`, next to `lm-empty`.
+
+| What | How |
+|---|---|
+| The key | Never in the page. `LIVE.key = { loaded, set, last4, model, busy, note, value, log }`: `set` and `last4` come from `GET /api/key` (`liveKeyLoad`, once at start-up); `value` is what is being typed into the password field (`data-lkfield`), kept by the `input` listener, put back after a redraw by `liveActSync`, and cleared on save. It is not in `state.json` |
+| Settings card | `liveSettings()`, drawn on top of the Memory page by `liveMemory`: status, the field, Save key, Test, Remove key (`data-lkdo`, sent by `liveKeyPost`), what goes to the model, the `use_message_text` switch (read-only, from `state.json` → `model`), and the log |
+| The log | `liveLogToggle()` reads `GET /api/model-log` into `LIVE.key.log`: one `<details>` per call (what went for that draft, what came back), and the instructions every call starts with, once |
+| Writing one draft | `liveWrite(id)` posts to `/api/messages/<id>/write`, then calls `liveFetch()`. `LIVE.write.id` is the draft being written (its button says "Writing…", the others are off). A refusal goes to `LIVE.flash` on that lead, as in piece 3b |
+| Writing all | `liveWriteAll()` calls `liveWrite` for each draft of `liveToWrite()`, one at a time, and stops on a key or network problem. `liveWriteBar()` is the line on top of "Needs you": the button, the progress, or "Add a key" when none is set |
+| The buttons on a draft | In `liveActHtml(m)`: "Write with the agent" when `m.can_write === 'first'` (the draft still has the placeholder wording), "Write the rewrite now" when `m.state === 'rewrite'`. With no key the button is a sentence that says so. `m.agent_note` is shown as "Agent's note" |
+| After a comment | `liveActSend` calls `liveWrite(id)` right after a successful "Ask for a rewrite" when a key is set, so the rewrite arrives without another click |
+
+`m.can_write` and `m.agent_note` come from `state.json` (`core/state.py`). A draft written by the model has `written_by: "model"` and reads "Written by the agent".
+
+Still the demo's own content: the Ask chat, the task's flow chart, steps, wording and Settings, "Passed on to you" on the Dashboard. The key setting sits on the Memory page because the demo's own Settings screen belongs to the task and is still the demo's.
+
 ## Preview
 
 `python -m runtime serve` from `growth-agent-runtime/`, then `http://127.0.0.1:8775/`. A `serve` started before a code change still runs the old code (the page is read from disk, the server is not): restart it. From Claude Code: the `growth-agent-web` entry in `../../.claude/launch.json` runs the same command.

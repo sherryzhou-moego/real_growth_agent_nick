@@ -119,6 +119,24 @@ Schedule 标签现在是预约状态页。它的数据是 `state.json` → `sche
 
 测试预约标 "typed"。页面从不列出店铺的真实预约。所用的服务是 `schedule.service` 指的那个（`rules.yaml` 的 `booking.list_service`）：页面还没有选服务的控件。
 
+## 第 5 块（2026 年 12 月 22 日）：模型写草稿，以及 API 密钥
+
+页面现在可以让模型写一条草稿，并且有了 API 密钥设置。新增的请求：`GET /api/key`、`POST /api/key`、`/api/key/test`、`/api/key/remove`、`POST /api/messages/<id>/write`、`GET /api/model-log`（`core/serve.py`、`core/writer.py`、`core/apikey.py`；见 `../docs/handover/piece-5-handover.md`）。在 `index.html` 里搜 `piece 5`（11 处标记）和下面这些名字。CSS 类以 `lk-` 开头，在 `lm-empty` 旁边。
+
+| 内容 | 做法 |
+|---|---|
+| 密钥 | 从不在页面里。`LIVE.key = { loaded, set, last4, model, busy, note, value, log }`：`set` 和 `last4` 来自 `GET /api/key`（`liveKeyLoad`，启动时读一次）；`value` 是正在密码框（`data-lkfield`）里输入的内容，由 `input` 监听器保存，重绘后由 `liveActSync` 放回，保存成功后清空。它不在 `state.json` 里 |
+| Settings 卡片 | `liveSettings()`，由 `liveMemory` 画在 Memory 页顶部：状态、输入框、Save key、Test、Remove key（`data-lkdo`，由 `liveKeyPost` 发送）、发给模型的内容说明、`use_message_text` 开关（只读，来自 `state.json` → `model`）、日志 |
+| 日志 | `liveLogToggle()` 把 `GET /api/model-log` 读进 `LIVE.key.log`：每次调用一个 `<details>`（这条草稿发了什么、回了什么），外加每次调用开头都有的那段指令，只显示一次 |
+| 写一条草稿 | `liveWrite(id)` 向 `/api/messages/<id>/write` 发请求，然后调用 `liveFetch()`。`LIVE.write.id` 是正在写的那条草稿（它的按钮显示 "Writing…"，其他按钮禁用）。被拒绝时原因写进该线索的 `LIVE.flash`，和第 3b 块一样 |
+| 全部写 | `liveWriteAll()` 对 `liveToWrite()` 里的每条草稿依次调用 `liveWrite`，一次一条，遇到密钥或网络问题就停。`liveWriteBar()` 是 "Needs you" 顶部那一行：按钮、进度，或者没有密钥时的 "Add a key" |
+| 草稿上的按钮 | 在 `liveActHtml(m)` 里：`m.can_write === 'first'`（草稿还是占位文字）时显示 "Write with the agent"，`m.state === 'rewrite'` 时显示 "Write the rewrite now"。没有密钥时按钮换成一句说明。`m.agent_note` 显示为 "Agent's note" |
+| 评论之后 | 设置了密钥时，`liveActSend` 在 "Ask for a rewrite" 成功后立刻调用 `liveWrite(id)`，所以重写不用再点一次 |
+
+`m.can_write` 和 `m.agent_note` 来自 `state.json`（`core/state.py`）。模型写的草稿带 `written_by: "model"`，页面显示 "Written by the agent"。
+
+仍然是演示页自己的内容：Ask 聊天、任务的流程图、步骤、文案和 Settings，以及 Dashboard 上的 "Passed on to you"。密钥设置放在 Memory 页，是因为演示页自己的 Settings 界面属于任务，而且还是演示页的内容。
+
 ## 预览
 
 在 `growth-agent-runtime/` 下运行 `python -m runtime serve`，然后打开 `http://127.0.0.1:8775/`。改代码之前启动的 `serve` 仍在跑旧代码（页面是从磁盘读的，服务器不是）：要重启它。在 Claude Code 里：`../../.claude/launch.json` 的 `growth-agent-web` 运行的是同一条命令。

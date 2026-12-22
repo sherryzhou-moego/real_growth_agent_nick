@@ -2288,6 +2288,10 @@
   .lm-text { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; line-height: 17px; color: var(--n-700); margin-top: 3px; }
   .lm-text b { color: var(--n-900); font-weight: 600; }
   .lm-empty { padding: 16px 18px; font-size: 13px; color: var(--n-600); }
+  /* 03-live-agent (piece 5): the Settings card's log of what went to the model */
+  .lk-call { font-size: 12.5px; line-height: 17px; color: var(--n-800); }
+  .lk-call summary { cursor: pointer; padding: 4px 0; }
+  .lk-pre { margin: 4px 0 10px; padding: 10px 12px; border-radius: 8px; background: var(--n-200); font: 12px/17px ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; max-height: 340px; overflow: auto; }
   /* ── 03-live-agent (piece 4): the Schedule page. The bookings table, the open times by day and staff, the confirm bar. ── */
   .ls-card { margin-bottom: 14px; gap: 8px; }
   .ls-card .panel-sub { margin: 0; }
@@ -2960,7 +2964,10 @@
   const LIVE_POLL_MS = 3000;
   const liveEmpty = () => ({ live: true, idle: 'No messages yet', listAll: true, people: [], events: [] });
   const LIVE = { state: null, etag: null, error: null, data: liveEmpty(), act: null, flash: null,
-    sched: { pick: null, lead: '', busy: false, note: null } };      // piece 4: the Schedule page's picked open time
+    sched: { pick: null, lead: '', busy: false, note: null },      // piece 4: the Schedule page's picked open time
+    // piece 5: the API key setting (never the key itself: only "set" and its last four characters) and the model's writing
+    key: { loaded: false, set: false, last4: '', model: '', busy: null, note: null, value: '', log: null },
+    write: { id: null, all: null, last: null, why: null } };
   const LIVE_SAY = { staff_text: ['Texted by your team', 'Your team · text'], auto_text: ['Automatic text from MoeGo', 'MoeGo automation · text'] };
   function liveEntry(l, e) {
     if (e.kind === 'created') return say('ok', `New lead · ${esc(l.source_label)}`, 'grey');
@@ -3025,7 +3032,7 @@
       // 03-live-agent (piece 3b): the bubble says what stands with the message, and the four actions sit under a waiting draft.
       const m = pl.message, word = { draft: 'Draft', rewrite: 'Draft · rewrite requested', approved: 'Approved · not delivered' }[m.state] || cap(m.state);
       const head = (m.blocked || []).length ? 'blocked by a guardrail' : { draft: 'waiting for your approval', rewrite: 'waiting for a rewrite', approved: 'approved by you, not delivered', rejected: 'rejected by you', withdrawn: 'withdrawn by a guardrail' }[m.state] || esc(m.state);
-      const by = m.written_by === 'template' ? 'Placeholder wording from a fixed template; the agent writes its own from a later version' : m.written_by === 'user_edit' ? 'Edited by you' : 'Written by the agent';
+      const by = m.written_by === 'template' ? 'Placeholder wording from a fixed template. “Write with the agent” replaces it with the agent’s own' : m.written_by === 'user_edit' ? 'Edited by you' : 'Written by the agent';      // piece 5
       return line(`Planned · ${day(m.send.at_min)}`, `${esc(m.step_label)} · ${head}`,
         `<div class="sms-bubble ai${m.channel === 'email' ? ' mail' : ''}"><span class="sms-ts">Growth Agent · ${esc(m.channel)} · ${word} · ${esc(m.origin)} · not sent</span><span>${esc(m.text)}</span></div>
          <div class="tl-notes"><span class="sms-ts">About this draft</span><span>${esc(m.consent_label)}</span><span>${by}</span>${m.edited ? `<span>Before your edit: ${esc(m.original_text)}</span>` : ''}</div>
@@ -3044,15 +3051,19 @@
   const liveMsgWord = m => ({ draft: 'draft', rewrite: 'rewrite requested', approved: 'approved, not delivered', rejected: 'rejected', withdrawn: 'withdrawn' }[m.state] || esc(m.state || 'draft'));
   const LIVE_ACT = {
     edit: { go: 'Save and approve', hint: 'Change the wording, then approve it. Your edit is kept in Memory.' },
-    comment: { go: 'Ask for a rewrite', hint: 'Say what should change. The draft then waits for a rewrite; the agent rewrites from a later version.', ph: 'What should change?' },
+    comment: { go: 'Ask for a rewrite', hint: 'Say what should change. The agent then writes a new draft, which waits for your approval again. Your comment is kept in Memory.', ph: 'What should change?' },
     reject: { go: 'Reject', hint: 'This step is dropped for this lead. Your reason is kept in Memory.', ph: 'Why?' }
   };
   const liveFlashHtml = who => (LIVE.flash && LIVE.flash.who === who ? `<div class="la"><span class="la-err" role="alert">${esc(LIVE.flash.text)}</span></div>` : '');
   function liveActHtml(m) {
     const a = LIVE.act && LIVE.act.id === m.id ? LIVE.act : null;
     const err = a && a.error ? `<span class="la-err" role="alert">${esc(a.error)}</span>` : '';
+    // piece 5: the agent's one-line note, and the button that has the model write (or rewrite) this draft.
+    const agentNote = m.agent_note ? `<span class="la-hint"><b>Agent’s note:</b> ${esc(m.agent_note)}</span>` : '';
+    const writeBtn = label => (LIVE.key.set ? `<button class="btn btn-secondary btn-sm" data-lawrite="${m.id}" type="button"${LIVE.write.id ? ' disabled' : ''}>${LIVE.write.id === m.id ? 'Writing…' : label}</button>`
+      : '<span class="la-hint">No API key yet, so the agent cannot write. Add one on the Memory page, under Settings.</span>');
     if (m.state !== 'draft') {
-      return `<div class="la la-done ${esc(m.state)}"><b>${esc(m.state_label)}</b>${m.note ? `<q>${esc(m.note)}</q>` : ''}</div>`;
+      return `<div class="la la-done ${esc(m.state)}"><b>${esc(m.state_label)}</b>${m.note ? `<q>${esc(m.note)}</q>` : ''}${m.state === 'rewrite' && !(m.blocked || []).length ? writeBtn('Write the rewrite now') : ''}${agentNote}</div>`;
     }
     // A guardrail blocks this draft now (say the lead opted out since it was queued): nothing to approve.
     if ((m.blocked || []).length) return `<div class="la la-done withdrawn"><b>A guardrail blocks this draft now, so it cannot be approved</b><span>${m.blocked.map(b => esc(b.label)).join(' · ')}</span></div>`;
@@ -3072,7 +3083,9 @@
         <button class="btn btn-secondary btn-sm" data-laopen="${m.id}:edit" type="button"${off}>Edit</button>
         <button class="btn btn-secondary btn-sm" data-laopen="${m.id}:comment" type="button"${off}>Ask for a rewrite</button>
         <button class="btn btn-secondary btn-sm la-btn-no" data-laopen="${m.id}:reject" type="button"${off}>Reject</button>
+        ${m.can_write === 'first' ? writeBtn('Write with the agent') : ''}
       </span>
+      ${agentNote}
       <span class="la-hint">Approving sends nothing: there is no customer simulator yet, so the message stays here as approved.</span>
     </div>`;
   }
@@ -3080,6 +3093,7 @@
   // After a redraw the open form shows the text it was opened with; put back what was typed since.
   function liveActSync(focus) {
     const a = LIVE.act;
+    document.querySelectorAll('[data-lkfield]').forEach(el => { if (el.value !== LIVE.key.value) el.value = LIVE.key.value; });      // piece 5: the key being typed
     if (!a) return;
     document.querySelectorAll(`[data-lafield="${a.id}"]`).forEach(el => { if (el.value !== a.value) el.value = a.value; if (focus && el.offsetParent) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
   }
@@ -3104,7 +3118,10 @@
         body: JSON.stringify(mode === 'edit' ? { text: value } : mode === 'approve' ? {} : { note: value }) });
       answer = await r.json();
     } catch (err) { failed = 'The server did not answer. Nothing was changed.'; }
-    if (answer && answer.ok) { LIVE.act = null; LIVE.flash = null; }
+    if (answer && answer.ok) {
+      LIVE.act = null; LIVE.flash = null;
+      if (mode === 'comment' && LIVE.key.set) { await liveFetch(); liveWrite(id); return; }      // piece 5: a comment produces a new draft
+    }
     else {
       const text = failed || [answer && answer.error, ...((answer && answer.detail) || [])].filter(Boolean).join(' · ') || 'Not saved.';
       // The message itself changed (someone acted on it, or a guardrail withdrew it): the form goes, the reason stays on the lead.
@@ -3113,6 +3130,107 @@
     }
     await liveFetch();
     render(); liveActSync(!!LIVE.act);
+  }
+  /* ── 03-live-agent (piece 5): the model writes the drafts, and the API key setting.
+     The key is typed into a password field on the Memory page and posted once to the local server (POST /api/key), which
+     keeps it in a file on this computer. It is never stored in this page, in state.json or in the browser: the server
+     answers only { set, last4 } (GET /api/key). LIVE.key.value holds what is being typed and is cleared on save.
+       liveWrite(id)     POST /api/messages/<id>/write: the model writes that draft, or rewrites one the user commented on
+       liveWriteAll()    the same for every draft that still has the placeholder wording or waits for a rewrite, one at a time
+       liveKeyPost(what) save, test or remove the key
+       liveLogToggle()   GET /api/model-log: what went to the model (tokens and placeholders, no names) */
+  async function liveJson(url, body) {
+    try {
+      const r = await fetch(url, body === undefined ? { cache: 'no-store' } : { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return await r.json();
+    } catch (err) { return null; }
+  }
+  async function liveKeyLoad() {
+    const a = await liveJson('/api/key');
+    if (a && a.ok) { Object.assign(LIVE.key, { loaded: true, set: a.set, last4: a.last4, model: a.model }); render(); liveActSync(); }
+  }
+  async function liveKeyPost(what) {
+    const k = LIVE.key;
+    if (k.busy) return;
+    const typed = k.value.trim();
+    if (what === 'save' && !typed) { k.note = { bad: true, text: 'Paste the key first.' }; render(); liveActSync(); return; }
+    k.busy = what; k.note = null; render(); liveActSync();
+    const a = await liveJson(what === 'save' ? '/api/key' : `/api/key/${what}`, what === 'save' ? { key: typed } : {});
+    k.busy = null;
+    if (a && a.ok) {
+      k.set = a.set; k.last4 = a.last4;
+      if (what === 'save') k.value = '';
+      k.note = { bad: false, text: what === 'save' ? 'Saved on this computer only. Press Test to check it.' : what === 'test' ? `The test call passed (${a.model}).` : 'The key was removed.' };
+    } else k.note = { bad: true, text: (a && a.error) || 'The server did not answer.' };
+    render(); liveActSync();
+  }
+  async function liveWrite(id) {
+    const hit = liveMsg(id);
+    if (!hit || LIVE.write.id) return false;
+    LIVE.write.id = id; LIVE.write.why = null; LIVE.flash = null; render(); liveActSync();
+    const a = await liveJson(`/api/messages/${id}/write`, {});
+    LIVE.write.id = null;
+    if (!a || !a.ok) { LIVE.write.why = a ? a.why : 'no_answer'; LIVE.flash = { who: hit.lead.id, text: a ? [a.error, ...(a.detail || [])].filter(Boolean).join(' · ') : 'The server did not answer. Nothing was changed.' }; }
+    else if (a.outcome === 'ask_owner') LIVE.flash = { who: hit.lead.id, text: `The agent wrote nothing and asks you: ${a.reason}` };
+    await liveFetch();
+    render(); liveActSync();
+    return !!(a && a.ok);
+  }
+  const liveToWrite = () => (LIVE.state ? LIVE.state.queue.filter(q => q.can_write && !(q.blocked || []).length && !(q.can_write === 'first' && q.agent_note)) : []);
+  async function liveWriteAll() {
+    if (LIVE.write.all || LIVE.write.id) return;
+    const ids = liveToWrite().map(q => q.id), w = LIVE.write.all = { done: 0, total: ids.length, failed: 0 };
+    for (const id of ids) {
+      const ok = await liveWrite(id);
+      w.done++; if (!ok) w.failed++;
+      if (!ok && ['no_key', 'model_failed', 'no_answer'].includes(LIVE.write.why)) break;      // a key or network problem: the rest would fail the same way
+    }
+    LIVE.write.all = null;
+    LIVE.write.last = `${w.done - w.failed} written by the agent${w.failed ? `, ${w.failed} not (the reason is on the draft)` : ''}${w.done < w.total ? `, stopped after ${w.done} of ${w.total}` : ''}`;
+    render(); liveActSync();
+  }
+  async function liveLogToggle() {
+    if (LIVE.key.log) { LIVE.key.log = null; render(); liveActSync(); return; }
+    const a = await liveJson('/api/model-log');
+    LIVE.key.log = a && a.ok ? a : { calls: [], system: '', failed: true };
+    render(); liveActSync();
+  }
+  // The bar on top of "Needs you": how many drafts the agent can still write, and the button that writes them.
+  function liveWriteBar() {
+    const st = LIVE.state, n = liveToWrite().length, w = LIVE.write;
+    if (!st || !LIVE.key.loaded) return '';
+    if (w.all) return `<span class="la-hint"><b>The agent is writing: ${w.all.done} of ${w.all.total} done…</b> Each draft still waits for your approval.</span>`;
+    const last = w.last ? `<span class="la-hint">Last run: ${esc(w.last)}.</span>` : '';
+    if (!n) return last;
+    if (!LIVE.key.set) return `<span class="la-hint">${n} draft${n === 1 ? ' has' : 's have'} placeholder wording or wait${n === 1 ? 's' : ''} for a rewrite. No API key is set, so the agent cannot write. <button class="btn btn-secondary btn-sm" data-goto="memory" type="button">Add a key</button></span>`;
+    return `<span class="la-btns"><button class="btn btn-secondary btn-sm" data-lawriteall="1" type="button"${w.id ? ' disabled' : ''}>Write ${n} draft${n === 1 ? '' : 's'} with the agent</button><span class="la-hint">One call each to ${esc(LIVE.key.model)}. Leads go as tokens, names as placeholders; no phone or email. Every draft still waits for you.</span></span>${last}`;
+  }
+  // The Settings card on the Memory page: the API key, the model, the switch for real message text, and the log.
+  function liveSettings() {
+    const st = LIVE.state, k = LIVE.key, off = k.busy ? ' disabled' : '';
+    const log = k.log, pre = t => `<pre class="lk-pre">${esc(t)}</pre>`;
+    const call = c => `
+        <details class="lk-call"><summary>#${c.id} · ${esc(c.at_local)} · ${esc(c.outcome)}${c.reason ? ` (${esc(c.reason)})` : ''} · ${c.sent ? `sent · ${c.input_tokens} tokens in, ${c.output_tokens} out${c.cache_read_tokens ? `, ${c.cache_read_tokens} from cache` : ''}` : 'not sent'}</summary>
+          ${c.sent ? `<b>What went to the model for this draft</b>${pre(c.user)}<b>What came back</b>${pre(c.response || '(nothing)')}` : '<span class="la-hint">The request did not leave this computer, so it is not kept.</span>'}
+        </details>`;
+    return `
+      <section class="panel">
+        <div class="sec-divider">Settings · API key and model</div>
+        <div class="lm-empty la">
+          <span>${!k.loaded ? 'Checking…' : k.set ? `<b>An API key is set</b> (ends in ${esc(k.last4)}). Model: ${esc(k.model)}.` : `<b>No API key yet.</b> Drafts keep the placeholder wording until you add one. Model: ${esc(k.model)}.`}</span>
+          <input class="la-box" data-lkfield="1" type="password" maxlength="400" placeholder="Paste an Anthropic API key (sk-ant-…)" autocomplete="off" spellcheck="false"${off} />
+          <span class="la-btns">
+            <button class="btn btn-primary btn-sm" data-lkdo="save" type="button"${off}>${k.busy === 'save' ? 'Saving…' : 'Save key'}</button>
+            <button class="btn btn-secondary btn-sm" data-lkdo="test" type="button"${off}${k.set ? '' : ' disabled'}>${k.busy === 'test' ? 'Testing…' : 'Test'}</button>
+            <button class="btn btn-secondary btn-sm la-btn-no" data-lkdo="remove" type="button"${off}${k.set ? '' : ' disabled'}>Remove key</button>
+          </span>
+          ${k.note ? `<span class="${k.note.bad ? 'la-err' : 'la-hint'}" role="status">${esc(k.note.text)}</span>` : ''}
+          <span class="la-hint">The key is kept in one file on this computer (<code>data/${esc(st ? st.shop : '')}/api-key</code>), readable only by you. It is never shown again, never put in this page and never in git. Test makes one small call.</span>
+          <span class="la-hint">What goes to the model: each lead as a token, names as placeholders that are filled in here, never a phone or an email; a check in code refuses any request that has one. Real message text from customers: <b>${st && st.model && st.model.use_message_text ? 'on' : 'off'}</b> (<code>use_message_text</code> in the shop’s file).</span>
+          <span class="la-btns"><button class="btn btn-secondary btn-sm" data-lklog="1" type="button">${log ? 'Hide the log' : 'Show what went to the model'}</button></span>
+          ${log ? (log.failed ? '<span class="la-err">The log could not be read.</span>' : log.calls.length ? `${log.calls.map(call).join('')}${log.system ? `<details class="lk-call"><summary>The instructions every one of these calls starts with (knowledge, then the shop’s content)</summary>${pre(log.system)}</details>` : ''}` : '<span class="la-hint">No call has been made yet.</span>') : ''}
+        </div>
+      </section>`;
   }
   // Dashboard "Needs you": the drafts waiting for the user, each with its four actions; under them, the drafts waiting for a rewrite.
   const liveWaits = q => !q.awaiting_rewrite && !(q.blocked || []).length;
@@ -3136,6 +3254,8 @@
           ${liveActHtml(q)}${liveFlashHtml(q.lead_id)}`, `ny-row la-row${liveWaits(q) ? '' : ' quiet'}`];
     const nRew = rew.filter(q => q.awaiting_rewrite).length, nBlocked = rew.length - nRew;
     const parts = [['head', `<h2>Needs you · ${wait.length}</h2><span class="ny-rule">${wait.length ? `Draft${wait.length === 1 ? '' : 's'} waiting for your approval` : 'Nothing to approve'}${nRew ? ` · ${nRew} waiting for a rewrite` : ''}${nBlocked ? ` · ${nBlocked} blocked by a guardrail` : ''}${ap ? ` · ${ap} approved, not delivered` : ''} · nothing is sent</span>`, 'ny-head'], ...flash];
+    const wbar = liveWriteBar();      // piece 5: the model writes the drafts
+    if (wbar) parts.push(['wbar', wbar, 'la la-more']);
     parts.push(['rows', [...shown, ...(state.liveNeedsAll || !wait.length ? rew : [])].map(row), 'ny-rows la-rows']);
     if (wait.length > shown.length || state.liveNeedsAll || (rew.length && wait.length)) {
       const rest = wait.length - shown.length;
@@ -3164,10 +3284,11 @@
           <p class="panel-sub">What you told me while approving drafts: your edits, your reasons for rejecting, your comments. I keep them for the drafts I write later.</p>
         </div>
       </div>
+      ${liveSettings()}
       <section class="panel">
         ${!st ? `<div class="lm-empty">${liveStatus()}</div>` : all.length ? sec('Your comments (rewrite asked)', 'comment') + sec('Your reasons for rejecting', 'reject') + sec('Your edits', 'edit')
           : '<div class="lm-empty">Nothing yet. Edit a draft, reject one with a reason, or ask for a rewrite: it shows up here.</div>'}
-        ${mem ? `<div class="lm-empty">Kept in <code>${esc(mem.file)}</code> with placeholders in place of names. The agent reads it when it writes its own drafts, from a later version; today the wording is a fixed template.</div>` : ''}
+        ${mem ? `<div class="lm-empty">Kept in <code>${esc(mem.file)}</code> with placeholders in place of names. The agent is given these entries every time it writes or rewrites a draft.</div>` : ''}
       </section>
     `;
   }
@@ -7212,6 +7333,7 @@
   // The name he types: kept letter by letter. The box itself is only drawn again once he leaves it (nameAt)
   document.addEventListener('input', e => {
     if ((e.target.dataset || {}).lafield && LIVE.act) { LIVE.act.value = e.target.value; return; }      // 03-live-agent (piece 3b): kept without a redraw
+    if ((e.target.dataset || {}).lkfield) { LIVE.key.value = e.target.value; return; }      // 03-live-agent (piece 5): the API key being typed; cleared on save
     const f = flowById(state.panel);
     if (!f || !f.scratch || !(e.target.dataset || {}).bkname) return;
     if (f.draft || e.target.value.trim()) { f.name = e.target.value.trimStart(); render(); }
@@ -9180,6 +9302,11 @@
     if ((t = hit('[data-laopen]'))) { const [id, mode] = t.dataset.laopen.split(':'); liveActOpen(Number(id), mode); return; }
     if ((t = hit('[data-lasend]'))) { if (LIVE.act) liveActSend(Number(t.dataset.lasend), LIVE.act.mode); return; }
     if (hit('[data-lacancel]')) { LIVE.act = null; render(); return; }
+    // 03-live-agent (piece 5): the model writes a draft; the API key setting; the log of what went to the model.
+    if ((t = hit('[data-lawrite]'))) { liveWrite(Number(t.dataset.lawrite)); return; }
+    if (hit('[data-lawriteall]')) { liveWriteAll(); return; }
+    if ((t = hit('[data-lkdo]'))) { liveKeyPost(t.dataset.lkdo); return; }
+    if (hit('[data-lklog]')) { liveLogToggle(); return; }
     // 03-live-agent (piece 4): the Schedule page. Pick an open time, confirm it as a test booking, or cancel a booking.
     if ((t = hit('[data-lspick]'))) { const [sid, day, m] = t.dataset.lspick.split(':'); LIVE.sched.pick = { staff_id: Number(sid), day, min: Number(m) }; LIVE.sched.note = null; render(); const c = document.getElementById('lsConfirm'); if (c) c.scrollIntoView({ block: 'nearest' }); return; }
     if (hit('[data-lsunpick]')) { LIVE.sched.pick = null; render(); return; }
@@ -9463,6 +9590,7 @@
   void startStep;
   liveStart();
   livePoll();
+  liveKeyLoad();      // 03-live-agent (piece 5): is an API key set? Only that, never the key
   if (okView) { goTo(startView); render(); }
 })();
 </script>

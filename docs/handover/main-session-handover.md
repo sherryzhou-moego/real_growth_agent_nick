@@ -34,7 +34,7 @@ The user may have tried the approval buttons since then, so the ledger can hold 
 |---|---|---|
 | Anthropic API key, entered in the page | Piece 5 | The key never goes into chat or git |
 | Whether the company allows pseudonymised real lead data to go to the Claude API, and on which account | Piece 5 | The user approved it personally on 2026-12-22; a company-level answer was recommended and is not recorded anywhere |
-| `use_message_text: false` in `shops/liberty-dog-spa/shop.yaml` | Piece 5 | Its comment says real message text stays off until the user turns it on; plan section 2 now sends scrubbed real messages for replies and tagging. The main session recommended keeping the flag as a master switch. Not decided |
+| `use_message_text` in `shops/liberty-dog-spa/shop.yaml` | Piece 5 | **Decided: the user turned it on (`true`) on 2026-12-22.** It is kept as a master switch (`core/outgoing.py`, `real_messages_allowed`): on, only the calls plan section 2 lists (reply, tagger, tag list) may carry real messages, scrubbed. Piece 5 sends none either way; pieces 6 and 7a are the first to use it |
 | A fixed evaluation set (about 30 real leads with the expected handling, re-run after each prompt or rule change) | Before piece 5 | Proposed twice by the main session, not answered. The simulator shows behaviour but has no expected answers |
 | Shop content marked `DEFAULT` (playbook steps and timing, send hours, hand-off wording, address, opt-out line, booking link, tone, sign-off, naming groomers) | 5 and 7a | Only the user or Nick can supply it |
 | Shop policy answers (vaccination, deposit and cancellation, puppies, matting cost) | 7a | Until supplied, the agent hands these off |

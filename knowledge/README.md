@@ -36,7 +36,7 @@ If a fact would change when the shop changes, it belongs in `shops/<shop>/`.
 
 ## How entries reach the model
 
-Which entries each model call in plan section 2 should load. Entries go in whole, in the system prompt, before the shop content; shop content wins where the two differ, and the guardrails in plan 1.7 win over both.
+Which entries each model call in plan section 2 loads. Only the rules part of an entry is sent, not the whole entry: code drops the sections "Examples", "Changed from the sources" and "Sources" before sending (plan section 2). The loaded part sits first in the system prompt, unchanged between calls, before the shop content; shop content wins where the two differ, and the guardrails in plan 1.7 win over both. The table below is copied in code as `LOADS` in `core/knowledge.py`: change both together.
 
 | Model call | Load | Why |
 |---|---|---|
@@ -48,7 +48,7 @@ Which entries each model call in plan section 2 should load. Entries go in whole
 | Review write-up | `agent-standards.md` | "Counting honestly" |
 | Ask panel | `agent-standards.md`, `new-lead-follow-up.md`, `conversation-handling.md`, `consent-and-opt-out.md` | To explain why a lead got a message, was skipped, or was handed off |
 
-The five entries together are about 6,100 words. If a call's prompt must be shorter, drop the "Examples", "Changed from the sources" and "Sources" sections for the model and keep the rules.
+The five entries together are about 6,100 words whole. The last two dropped sections are provenance for people, not instructions, and the examples would pull the wording toward a generic voice when the shop's own tone belongs in its playbook. If drafts come out flat, add the examples back for the two writing calls only (plan section 2). So that code can drop them, keep these three sections under exactly these `## ` headings, each starting with those words, and put nothing the model needs inside them.
 
 ## Shop-specific gaps found while writing
 

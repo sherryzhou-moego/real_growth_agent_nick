@@ -24,6 +24,7 @@ When you add a document: open it with one "Read this when ..." sentence under th
 | `docs/handover/piece-3a-handover.md` | Read this when you change the playbook or rules files, the ledger, a guardrail or the plan command (piece 3a), or when you start piece 3b. |
 | `docs/handover/piece-3b-handover.md` | Read this when you change how a draft is approved, edited, rejected or commented on, the server's write endpoints or the shop's memory file (piece 3b), or when you start piece 4 or piece 5. |
 | `docs/handover/piece-4-handover.md` | Read this when you change how open slots are computed, the backtest, local bookings, the double-booking guardrail or the Schedule page (piece 4), or when you start piece 7a, which books from a conversation. |
+| `docs/handover/piece-5-handover.md` | Read this when you change how the model writes a timed message, the API key setting, the outgoing check, what a model call receives or the model log (piece 5), or when you start any later piece that calls the model (6, 7a, 8). |
 | `docs/handover/lead-definition-finding.md` | Read this when you need the history of how "lead" and "booked" were defined and matched to the demo's numbers; the definitions in force are at the top of `growth-agent-runtime/core/leads.py`. |
 | `docs/handover/services-research-handover.md` | Read this when you need the short version of the services research (row filters, traps, key counts) without opening the full `growth-agent-runtime/docs/services-research.md`. |
 | **`knowledge/`: what the agent knows that is not about one shop** | |
@@ -33,6 +34,8 @@ When you add a document: open it with one "Read this when ..." sentence under th
 | `knowledge/conversation-handling.md` | Read this when you build or review the call that replies in a conversation: when to ask, quote, offer a time, book, stop or hand off. |
 | `knowledge/consent-and-opt-out.md` | Read this when you need to decide whether a lead may be messaged on a channel, what every text and email must carry, or what to do when a customer asks to stop. |
 | `knowledge/grooming-basics.md` | Read this when the reply call needs grooming facts: haircut or bath for a coat, how to talk about matting, which questions are not the agent's to answer. |
+| **`shops/liberty-dog-spa/`: the shop's content** | |
+| `shops/liberty-dog-spa/playbooks/new-lead.md` | Read this when you change how the agent's messages for this shop should sound, or need to know which wording defaults the shop has not confirmed yet. The model that writes a timed message is given this file whole. |
 | **`web/`: the local page** | |
 | `web/live-agent-notes.md` | Read this when you are about to change `web/index.html`: what differs from the demo's `01-main`, where the page reads its lead data, and how to preview it. Piece 2a's hand-over is this file. |
 

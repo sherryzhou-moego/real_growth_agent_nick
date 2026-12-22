@@ -13,6 +13,9 @@ Tables (piece 3a; later pieces add the conversation log, bookings, tags and prop
   bookings         local bookings (piece 4): staff, day, start and end, service, origin. Simulated or
                    typed only, never real: the shop's real appointments are read from the snapshot.
                    Two live bookings of one staff member never overlap
+  lead_tokens      the token a lead goes by in a model request (piece 5), e.g. L-0007
+  model_calls      the log of what went to the model (piece 5): the request exactly as sent, the answer,
+                   how it ended. A request the outgoing check refused is logged without its content
   lead_clock       a lead's own clock, once code has advanced it (plan 1.4); absent = the as-of time
   meta             schema version and the snapshot this ledger belongs to
 
@@ -48,9 +51,12 @@ USER_REJECT = "user: "                 # prefix of timed_messages.reason when th
 REWRITTEN = "rewritten: "              # prefix when a rewrite replaced it (piece 5 writes the new draft)
 BOOKING_ORIGINS = ("simulated", "typed")  # a local booking is never real
 BOOKING_STATUSES = ("booked", "cancelled")
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"
 # Columns added to timed_messages after version 1; added to an older file on open (`_migrate`).
-_ADDED_COLUMNS = {"original_text": "TEXT", "rewrite_requested": "INTEGER NOT NULL DEFAULT 0", "rewrite_of": "INTEGER"}
+_ADDED_COLUMNS = {"original_text": "TEXT", "rewrite_requested": "INTEGER NOT NULL DEFAULT 0", "rewrite_of": "INTEGER",
+                  "agent_note": "TEXT"}
+# How a model call ended (piece 5). Only `written` and `ask_owner` changed a draft.
+CALL_OUTCOMES = ("written", "ask_owner", "invalid", "refused", "failed", "model_refusal")
 
 
 class Refused(Exception):
@@ -80,7 +86,29 @@ CREATE TABLE IF NOT EXISTS timed_messages (
     updated_at INTEGER NOT NULL,
     original_text TEXT,                             -- the text before the user's first edit; NULL = never edited
     rewrite_requested INTEGER NOT NULL DEFAULT 0,   -- 1 = the user commented and asked for a rewrite; still a draft
-    rewrite_of INTEGER                              -- the draft this one rewrites
+    rewrite_of INTEGER,                             -- the draft this one rewrites
+    agent_note TEXT                                 -- the model's one-line reason, or why it asks the owner (piece 5)
+);
+CREATE TABLE IF NOT EXISTS lead_tokens (            -- the name a lead goes by in a model request (plan section 2)
+    customer_id INTEGER PRIMARY KEY,
+    token TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS model_calls (            -- the log of what went to the model (piece 5)
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    call TEXT NOT NULL,                             -- which call of plan section 2, e.g. write_timed_message
+    customer_id INTEGER,
+    message_id INTEGER,
+    sent INTEGER NOT NULL,                          -- 1 = the request left this machine
+    outcome TEXT NOT NULL CHECK (outcome IN {CALL_OUTCOMES}),
+    reason TEXT NOT NULL DEFAULT '',
+    model TEXT,
+    request TEXT,                                   -- the request exactly as sent, JSON; NULL when it was not sent
+    response TEXT,
+    stop_reason TEXT,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS message_actions (
     id INTEGER PRIMARY KEY,
@@ -312,19 +340,73 @@ class Ledger:
         self._wrote()
         return self.message(message_id)
 
-    def add_rewrite(self, message_id, text, written_by="model") -> int:
+    # ── the model's side (piece 5) ──
+    def token(self, customer_id) -> str:
+        """The lead's token for model requests, e.g. L-0007. Given on first use, then kept."""
+        row = self.con.execute("SELECT token FROM lead_tokens WHERE customer_id = ?", (customer_id,)).fetchone()
+        if row:
+            return row[0]
+        n = self.con.execute("SELECT COUNT(*) FROM lead_tokens").fetchone()[0] + 1
+        token = f"L-{n:04d}"
+        self.con.execute("INSERT INTO lead_tokens (customer_id, token) VALUES (?, ?)", (customer_id, token))
+        self._wrote()
+        return token
+
+    def set_model_text(self, message_id, text, agent_note="", written_by="model") -> bool:
+        """The model's wording in place of the placeholder template, on a draft nobody has acted on.
+        False (and nothing changed) when the draft is no longer a waiting template draft."""
+        cur = self.con.execute(
+            "UPDATE timed_messages SET text = ?, written_by = ?, agent_note = ?, updated_at = ? WHERE id = ? "
+            "AND status = 'draft' AND rewrite_requested = 0 AND written_by = 'template'",
+            (text, written_by, agent_note, int(time.time()), message_id))
+        if cur.rowcount != 1:
+            self.con.rollback()
+            return False
+        self._wrote()
+        return True
+
+    def set_note(self, message_id, agent_note):
+        """Why the model wrote nothing for this draft ("ask owner"). The draft itself is unchanged."""
+        self.con.execute("UPDATE timed_messages SET agent_note = ?, updated_at = ? WHERE id = ? AND status = 'draft'",
+                         (agent_note, int(time.time()), message_id))
+        self._wrote()
+
+    def log_call(self, call, outcome, sent, customer_id=None, message_id=None, reason="", model=None, request=None,
+                 response=None, stop_reason=None, usage=None) -> int:
+        """One row per model call or refused request. `request` is stored only when it was sent."""
+        u = usage or {}
+        cur = self.con.execute(
+            "INSERT INTO model_calls (at, call, customer_id, message_id, sent, outcome, reason, model, request, response, "
+            "stop_reason, input_tokens, output_tokens, cache_read_tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (int(time.time()), call, customer_id, message_id, 1 if sent else 0, outcome, reason, model,
+             request if sent else None, response, stop_reason, u.get("input_tokens", 0), u.get("output_tokens", 0),
+             u.get("cache_read_input_tokens", 0)))
+        self._wrote()
+        return cur.lastrowid
+
+    def calls(self, limit=None, message_id=None) -> list:
+        """Model calls, newest first."""
+        sql, args = "SELECT * FROM model_calls", []
+        if message_id is not None:
+            sql, args = sql + " WHERE message_id = ?", [message_id]
+        sql += " ORDER BY id DESC"
+        if limit:
+            sql, args = sql + " LIMIT ?", args + [int(limit)]
+        return [dict(r) for r in self.con.execute(sql, args)]
+
+    def add_rewrite(self, message_id, text, written_by="model", agent_note=None) -> int:
         """A new draft in place of one the user commented on (plan 1.3: "a rewrite comes back as a new
         draft and waits again"). The old draft becomes `rejected` with a reason starting `rewritten:`.
-        Nothing calls this before piece 5, which has the model to rewrite with."""
+        Called by core/writer.py with the model's rewrite (piece 5)."""
         msg = self.message(message_id)
         if msg is None or msg["status"] != "draft" or not msg["rewrite_requested"]:
             raise Refused("not_awaiting_rewrite", "this message is not waiting for a rewrite")
         now = int(time.time())
         cur = self.con.execute(
             "INSERT INTO timed_messages (customer_id, step, channel, text, status, origin, consent_tier, due_at, send_at, "
-            "written_by, created_at, updated_at, rewrite_of) VALUES (?,?,?,?,'draft',?,?,?,?,?,?,?,?)",
+            "written_by, created_at, updated_at, rewrite_of, agent_note) VALUES (?,?,?,?,'draft',?,?,?,?,?,?,?,?,?)",
             (msg["customer_id"], msg["step"], msg["channel"], text, msg["origin"], msg["consent_tier"], msg["due_at"],
-             msg["send_at"], written_by, now, now, message_id))
+             msg["send_at"], written_by, now, now, message_id, agent_note))
         self.con.execute("UPDATE timed_messages SET status = 'rejected', reason = ?, updated_at = ? WHERE id = ?",
                          (f"{REWRITTEN}replaced by message {cur.lastrowid}", now, message_id))
         self._wrote()

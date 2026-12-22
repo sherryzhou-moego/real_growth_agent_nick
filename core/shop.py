@@ -21,6 +21,9 @@ class Shop:
     address: str = ""
     opt_out_line: str = "Reply STOP to opt out."
     booking_link: str = ""
+    # Master switch for real past message text in model calls (core/outgoing.py). Off unless the
+    # shop's file says `use_message_text: true`.
+    use_message_text: bool = False
 
     @property
     def folder(self) -> Path:
@@ -42,4 +45,4 @@ def load_shop(slug: str = DEFAULT_SHOP) -> Shop:
     return Shop(slug=slug, name=cfg["name"], company_id=cfg["company_id"],
                 business_id=cfg["business_id"], timezone=cfg["timezone"],
                 address=cfg.get("address") or "", opt_out_line=cfg.get("opt_out_line") or "Reply STOP to opt out.",
-                booking_link=cfg.get("booking_link") or "")
+                booking_link=cfg.get("booking_link") or "", use_message_text=cfg.get("use_message_text") is True)

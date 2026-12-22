@@ -5,9 +5,11 @@ name: Liberty Dog Spa
 company_id: 114938
 business_id: 115387
 timezone: America/Chicago
-# Past message text in model calls stays off until the user turns it on
-# (plan section 2). Nothing reads this before piece 5, the first piece with model calls.
-use_message_text: false
+# Master switch for real past message text in model calls (core/outgoing.py). Turned on by the
+# user on 2026-12-22. On = only the calls plan section 2 lists (reply, tagger, tag list) may carry
+# real messages, scrubbed of phones, emails and names; writing a timed message never does.
+# Set to false to stop all of it.
+use_message_text: true
 
 # Used in the wording of timed messages (added by piece 3a). Search for DEFAULT and replace
 # each one when the user or Nick supplies the real value (plan section 3).

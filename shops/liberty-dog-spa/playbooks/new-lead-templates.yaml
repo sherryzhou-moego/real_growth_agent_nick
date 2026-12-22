@@ -1,8 +1,11 @@
 # Fixed placeholder wording for the timed messages, one per playbook step.
 #
-# PLACEHOLDERS ONLY. These are not the shop's wording and not final copy: from piece 5 on the
-# model writes each timed message (plan section 1.3, step 3) and this file is only the fallback
-# when no API key is set. Until then every queued draft carries one of these texts.
+# PLACEHOLDERS ONLY. These are not the shop's wording and not final copy. `plan` queues every
+# draft with one of these texts; the model then writes its own wording in its place (piece 5:
+# core/writer.py, the "Write with the agent" button). With no API key set the draft keeps this text.
+#
+# No text names a service (plan section 1.3, step 3: no lead record says which service is wanted).
+# A draft queued before 2026-12-22 keeps the older wording, which said "a groom".
 #
 # Filled in locally when a message is shown (never stored with a name, never sent anywhere):
 #   {owner_first_name}  {pet_name}  {shop_name}  {booking_link}  {opt_out_line}  {shop_address}
@@ -10,17 +13,17 @@
 templates:
   first_call: >-
     Hi {owner_first_name}, this is the AI assistant at {shop_name}. Thanks for reaching out
-    about a groom for {pet_name}. I can help you find a time for a first visit. What day works for you?
+    about {pet_name}. I can help you find a time for a first visit. What day works for you?
   text_after_call: >-
     Hi {owner_first_name}, it's the AI assistant at {shop_name}. I just tried to call about a
-    groom for {pet_name}. You can pick a time here: {booking_link} {opt_out_line}
+    first visit for {pet_name}. You can pick a time here: {booking_link} {opt_out_line}
   day_7_text: >-
-    Hi {owner_first_name}, it's the AI assistant at {shop_name}. Still thinking about a groom
-    for {pet_name}? You can pick a time here: {booking_link} {opt_out_line}
+    Hi {owner_first_name}, it's the AI assistant at {shop_name}. Still thinking about a first
+    visit for {pet_name}? You can pick a time here: {booking_link} {opt_out_line}
   day_30_email: >-
     Hi {owner_first_name}, it's the AI assistant at {shop_name}. We would still love to meet
     {pet_name}. You can pick a time here: {booking_link}
     {shop_name}, {shop_address}. {opt_out_line}
   quiet_nudge: >-
     Hi {owner_first_name}, it's the AI assistant at {shop_name}. Just checking in about
-    {pet_name}'s groom. Want me to find you a time? {booking_link} {opt_out_line}
+    {pet_name}'s first visit. Want me to find you a time? {booking_link} {opt_out_line}

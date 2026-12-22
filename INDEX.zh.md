@@ -26,6 +26,7 @@
 | `docs/handover/piece-3a-handover.md` | 在以下情况阅读本文件：你要修改流程或规矩文件、台账、某条护栏或 plan 命令（第 3a 块）时，或开始做第 3b 块时。 |
 | `docs/handover/piece-3b-handover.md` | 在以下情况阅读本文件：你要修改草稿的批准、编辑、拒绝或评论方式，服务器的写入接口，或店铺的记忆文件（第 3b 块），或者你要开始做第 4 块或第 5 块。 |
 | `docs/handover/piece-4-handover.md` | 在以下情况阅读本文件：要改空档的算法、回测、本地预约、"不能重复预约"护栏或 Schedule 页（第 4 块），或者要开始第 7a 块（在对话里预约）。 |
+| `docs/handover/piece-5-handover.md` | 要改模型怎么写定时消息、API 密钥设置、外发检查、模型调用收到什么内容或模型日志（第 5 块）时读；开始后面任何一个要调用模型的块（6、7a、8）时也读。 |
 | `docs/handover/lead-definition-finding.md` | 需要了解“线索”和“已预约”是怎么定义出来、怎么和演示页数字对上的这段经过时读；现行定义在 `growth-agent-runtime/core/leads.py` 的开头。 |
 | `docs/handover/services-research-handover.md` | 只需要服务调研的简短版（行过滤条件、陷阱、关键数量），不想打开完整的 `growth-agent-runtime/docs/services-research.md` 时读。 |
 | **`knowledge/`：agent 知道的、不属于某一家店的知识** | |
@@ -35,6 +36,8 @@
 | `knowledge/conversation-handling.md` | 要搭建或检查在对话中回复的那次调用时读：什么时候提问、报价、给出时间、预约、停下或转交。 |
 | `knowledge/consent-and-opt-out.md` | 需要判断某条线索能否在某个渠道收到消息、每条短信和邮件必须带什么、客户要求停止时怎么办时读。 |
 | `knowledge/grooming-basics.md` | 回复调用需要美容知识时读：某种毛发该剪毛还是洗澡、怎么谈打结、哪些问题不该由 agent 回答。 |
+| **`shops/liberty-dog-spa/`：店铺内容** | |
+| `shops/liberty-dog-spa/playbooks/new-lead.md` | 要改 Agent 给这家店写的消息的语气时读；想知道哪些措辞默认值店铺还没确认时也读。写定时消息的模型拿到的是这个文件的全文。 |
 | **`web/`：本地页面** | |
 | `web/live-agent-notes.md` | 准备修改 `web/index.html` 时读：它和演示页 `01-main` 有什么不同、页面从哪里读线索数据、怎么预览。第 2a 块的交接说明就是这份文件。 |
 

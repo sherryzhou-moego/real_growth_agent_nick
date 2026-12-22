@@ -12,6 +12,14 @@ Bound to 127.0.0.1 and nothing else. It serves the files in web/ and these endpo
                                         {"staff_id", "day", "start_min", "service_key", "lead_id" optional}.
                                         Origin `typed`, never real; refused (409) when the time is not open
     POST /api/bookings/<id>/cancel      cancel a local booking. Body: {}
+    GET  /api/key                       piece 5: {"set", "last4", "model"}. Never the key itself
+    POST /api/key                       save the user's API key. Body: {"key": ...}. Stored in
+                                        data/<shop>/api-key (owner-only), never echoed, never logged
+    POST /api/key/test                  one small call with the saved key. Body: {}
+    POST /api/key/remove                delete the saved key. Body: {}
+    POST /api/messages/<id>/write       the model writes (or rewrites) that waiting draft. Body: {}.
+                                        The only endpoint that reaches a model; the outgoing check runs first
+    GET  /api/model-log                 the newest model calls: what went out (tokens, no names) and what came back
 
 A write is answered only when all of these hold (`_write_ok`):
   - the Host header is this server's own address (the same check as every GET);
@@ -20,7 +28,8 @@ A write is answered only when all of these hold (`_write_ok`):
   - the body is declared `application/json`, which a cross-site form cannot send without a
     preflight, and no preflight (OPTIONS) is ever answered. No CORS header is ever sent.
 
-It never touches Redshift or a model, and sends nothing: an approved message stays in the ledger.
+It never touches Redshift and sends nothing to a customer: an approved message stays in the ledger.
+It reaches a model only when the user saved a key and asks for a draft or tests the key.
 On start it runs the plan (core/planner.py), which queues drafts in the local ledger; see `run`.
 Later pieces add their endpoints here (send as customer, advance the clock, ask, the API key, ...).
 """
@@ -29,7 +38,7 @@ import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from core import approval, bookings
+from core import apikey, approval, bookings, model, writer
 from core.shop import ROOT, Shop
 from core.state import state_path, write_state
 
@@ -39,6 +48,8 @@ WEB_DIR = ROOT / "web"
 SERVED_SUFFIXES = (".html", ".js", ".css", ".svg", ".png", ".jpg", ".ico", ".woff2")
 MAX_BODY = 16 * 1024        # bytes of a POST body
 _MESSAGE_ACTION = re.compile(r"^/api/messages/([1-9]\d{0,11})/(approve|edit|reject|comment)$")
+_MESSAGE_WRITE = re.compile(r"^/api/messages/([1-9]\d{0,11})/write$")
+_KEY = "/api/key"
 _BOOKINGS = "/api/bookings"
 _BOOKING_CANCEL = re.compile(r"^/api/bookings/([1-9]\d{0,11})/cancel$")
 
@@ -61,6 +72,10 @@ class Handler(SimpleHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/api/state":
             return self._state()
+        if path == _KEY:                  # piece 5: only "a key is set" and its last four characters, never the key
+            return self._json(200, {"ok": True, **apikey.status(self.shop), "model": model.MODEL})
+        if path == "/api/model-log":      # piece 5: what went to the model (tokens and placeholders, no names)
+            return self._json(200, {"ok": True, **writer.log_view(self.shop)})
         if path.startswith("/api/"):
             return self.send_error(404)
         if path != "/" and not path.endswith(SERVED_SUFFIXES):
@@ -104,8 +119,9 @@ class Handler(SimpleHTTPRequestHandler):
         if bad:
             return self._refuse(*bad)
         path = self.path.split("?", 1)[0]
-        found, cancel = _MESSAGE_ACTION.match(path), _BOOKING_CANCEL.match(path)
-        if not found and not cancel and path != _BOOKINGS:
+        found, cancel, write = _MESSAGE_ACTION.match(path), _BOOKING_CANCEL.match(path), _MESSAGE_WRITE.match(path)
+        key = path in (_KEY, _KEY + "/test", _KEY + "/remove")
+        if not found and not cancel and not write and not key and path != _BOOKINGS:
             return self._refuse(404, "not_found", "No such endpoint")
         try:
             length = int(self.headers.get("Content-Length") or "")
@@ -117,6 +133,10 @@ class Handler(SimpleHTTPRequestHandler):
             body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
         except (ValueError, UnicodeDecodeError):
             return self._refuse(400, "bad_json", "The request is not valid JSON")
+        if key:
+            return self._key(path, body)
+        if write:
+            return self._write(int(write.group(1)), body)
         if not found:
             return self._booking(body, int(cancel.group(1)) if cancel else None)
         if not isinstance(body, dict) or set(body) - {"text", "note"} or any(not isinstance(v, str) for v in body.values()):
@@ -130,6 +150,37 @@ class Handler(SimpleHTTPRequestHandler):
         except approval.Refused as err:
             return self._refuse(err.status, err.why, err.message, err.detail)
         return self._json(200, result)
+
+    # ── the API key and the model (piece 5) ──
+    def _key(self, path, body):
+        """Save, test or remove the user's API key. The key goes to data/<shop>/api-key and nowhere
+        else: it is never logged (this server logs request lines, not bodies) and never sent back."""
+        if path == _KEY:
+            if not isinstance(body, dict) or set(body) != {"key"} or not isinstance(body["key"], str):
+                return self._refuse(400, "bad_fields", "Send the key as the one field `key`")
+            try:
+                return self._json(200, {"ok": True, **apikey.save(self.shop, body["key"])})
+            except apikey.BadKey as err:
+                return self._refuse(400, "bad_key", str(err))
+        if body != {}:
+            return self._refuse(400, "bad_fields", "This takes no fields")
+        if path.endswith("/remove"):
+            return self._json(200, {"ok": True, **apikey.remove(self.shop)})
+        try:
+            return self._json(200, {**model.test_key(self.shop), **apikey.status(self.shop)})
+        except model.NoKey:
+            return self._refuse(409, "no_key", model.NO_KEY)
+        except model.Failed as err:
+            return self._refuse(502, err.code, err.message)
+
+    def _write(self, message_id, body):
+        """The model writes, or rewrites, one waiting draft (core/writer.py). It stays a draft."""
+        if body != {}:
+            return self._refuse(400, "bad_fields", "This takes no fields")
+        try:
+            return self._json(200, writer.write_one(self.shop, message_id))
+        except writer.Refused as err:
+            return self._refuse(err.status, err.why, err.message, err.detail)
 
     # ── bookings (piece 4): local rows only, origin typed; nothing is written to MoeGo ──
     def _booking(self, body, cancel_id):

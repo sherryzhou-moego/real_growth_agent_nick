@@ -36,9 +36,10 @@ From this folder, with the virtual environment (`python3 -m venv .venv && .venv/
 .venv/bin/python -m runtime check               # compare the snapshot with the data inventory (counts only)
 .venv/bin/python -m runtime leads --monitor     # lead funnel and open leads by state; writes data/<shop>/leads.json
 .venv/bin/python -m runtime plan                # queue one draft per due lead and print counts; --dry-run writes nothing
+.venv/bin/python -m runtime write               # the model writes the waiting drafts (needs the key saved in the page); --dry-run calls nothing
 .venv/bin/python -m runtime slots --days 14     # open first-visit times and the backtest, from the snapshot (--service KEY; --book, --cancel: local test bookings)
 .venv/bin/python -m runtime serve               # the page on http://127.0.0.1:8775/ (runs plan first; --port N, --no-rebuild)
-.venv/bin/python -m unittest discover -s tests  # tests; they never touch Redshift or a model
+.venv/bin/python -m unittest discover -s tests  # tests; they never touch Redshift or a model (the model client is a stub)
 ```
 
 `--shop <folder>` before the command picks another shop folder (default `liberty-dog-spa`). If the pull fails with an SSO or token error, ask the user to run `aws sso login --profile moego`.
@@ -64,12 +65,18 @@ core/         code
   bookings.py   book and cancel a local booking (simulated or typed, never real); runs the guardrails
   approval.py   approve, edit, reject, comment on a waiting draft; runs the guardrails again
   memory.py     shops/<shop>/memory/feedback.jsonl: the user's edits, reasons and comments, scrubbed
+  apikey.py     the user's API key: data/<shop>/api-key, owner-only; never in state.json, a log or the page
+  outgoing.py   the outgoing check: refuses a model request that holds a phone, an email or an owner's name
+  model.py      the only place that calls the Claude API (`send`); every request passes outgoing.py first
+  knowledge.py  which knowledge entries a model call loads, rules part only
+  tools.py      the read tools of plan 1.5 as code: lead card as a token, open slots, shop rules, memory
+  writer.py     `write`: the model writes or rewrites a waiting draft; checks the answer; logs every call
   state.py      builds state.json, what the page reads
   serve.py      the local server
 tests/        unit tests; the Redshift runner is stubbed
 shops/<shop>/ content, not code: shop.yaml, rules.yaml, services.yaml, playbooks/, memory/
 web/          the local page (index.html) and web/live-agent-notes.md
-data/<shop>/  real data, local only: snapshot.sqlite, state.sqlite, leads.json, state.json, later the api-key
+data/<shop>/  real data, local only: snapshot.sqlite, state.sqlite, leads.json, state.json, api-key (the user's key)
 ```
 
 ## Working rules
@@ -79,6 +86,7 @@ data/<shop>/  real data, local only: snapshot.sqlite, state.sqlite, leads.json, 
 - **Shop content**: values the user has not supplied yet are marked `DEFAULT` in the shop's files. Do not hard-code a shop's steps, hours or wording in `core/`.
 - **Server**: `serve` binds to 127.0.0.1 only; do not make it configurable. Every endpoint, write endpoints included, keeps the host check.
 - **Page**: read `web/live-agent-notes.md` before touching `web/index.html`; search it by name and read by line range, never whole. The page may show the owner's first name, pet name, breed and message text; never a last name, phone or email. Keep `mask()` on every text that goes to the page.
+- **Model calls**: only `core/model.py` calls the API, and only through `send`, which runs the outgoing check. A new model call builds its request from `core/tools.py` (tokens and placeholders), loads its entries through `core/knowledge.py`, and logs with `Ledger.log_call`. Never read, print or log the API key; never make a live call in a test. Before a request carries real message text, ask `outgoing.real_messages_allowed(shop, call)` and scrub the text first; `use_message_text` in `shop.yaml` is the user's switch, do not change it.
 - **Message codes** in the snapshot are inferred, not confirmed by engineering (`MESSAGE_CODES` in `core/leads.py`).
 
 ## Docs

@@ -21,7 +21,7 @@ Everything the project needs is here, so the folder can be handed over as one pi
 
 The only thing it uses from outside is `../tools/rsq.sh`, the read-only Redshift script, and only `snapshot` needs it.
 
-## What exists now (pieces 1, 2a, 2b, 3a, 3b and 4 of the plan)
+## What exists now (pieces 1, 2a, 2b, 3a, 3b, 4 and 5 of the plan)
 
 | Part | What it does |
 |---|---|
@@ -35,14 +35,20 @@ The only thing it uses from outside is `../tools/rsq.sh`, the read-only Redshift
 | Ledger (3a) | `data/liberty-dog-spa/state.sqlite`: the approval queue, opt-outs and other lead events, what the guardrails blocked. Every row is marked `real`, `simulated` or `typed` |
 | `plan` (3a) | Works out each lead's next step, runs the guardrails, and queues one draft for every lead that is due. Prints what was queued and what each guardrail blocked, as counts. **A draft is a row in a local file: nothing is sent** |
 | Approval (3b) | In the page, a waiting draft can be approved, edited and approved, rejected with a reason, or sent back with a comment asking for a rewrite. Each action is a row in the ledger (who, when, the note, the text before and after). The guardrails run again before an approval. **An approved message is delivered nowhere**: it stays in the ledger as `approved` until the customer simulator exists |
-| Memory (3b) | `shops/liberty-dog-spa/memory/feedback.jsonl`: the user's edits, rejection reasons and comments, one per line, with placeholders in place of names and no phone or email. The model reads it from piece 5; the Memory page shows it |
+| Memory (3b) | `shops/liberty-dog-spa/memory/feedback.jsonl`: the user's edits, rejection reasons and comments, one per line, with placeholders in place of names and no phone or email. The model is given it every time it writes a draft; the Memory page shows it |
+| API key (5) | You paste an Anthropic API key in the page (Memory, "Settings"). It is kept in one file, `data/liberty-dog-spa/api-key`, readable only by you, never in git, never in the page or `state.json`. The page shows only that a key is set and its last four characters |
+| The model writes (5) | `core/writer.py`: one call to the Claude API per draft (model `claude-opus-5-6`). It replaces the placeholder wording of a waiting draft, or writes a new draft when you asked for a rewrite. **Every draft still waits for your approval.** With no key, drafts keep the placeholder wording and the page says so |
+| What goes to the model (5) | Fixed by the table in plan section 2. Each lead is a token (`L-0007`); the owner's and the pet's names are placeholders filled in on your machine; no phone, no email, no real message text. The knowledge entries (rules part only), the shop's content, your saved feedback, a few real open times |
+| Outgoing check (5) | `core/outgoing.py`, a guardrail in code: every request is searched before it leaves, and one that holds a phone number, an email address or an owner's name is refused and not sent |
+| Model log (5) | Every call, and every refused request, is a row in the ledger (`model_calls`): exactly what was sent and what came back. The page shows it under Settings |
+| `write` (5) | The same as the page's "Write with the agent" for every waiting draft, from the command line. `write --dry-run` builds each request and runs the outgoing check without calling anything |
 | `slots` (4) | Computes the open first-visit times of the next 14 days from the snapshot: staff availability inside the shop's hours, minus booked services and calendar blocks that are not cancelled, minus the local bookings. Prints them by day and staff, then the backtest: how many real booked services start inside the computed availability (pass mark 95%; on the current snapshot 96.9%, so slots are "verified"). It writes nothing |
 | Bookings (4) | A booking is a row in the ledger, marked `simulated` or `typed`, never `real`, and nothing is written to MoeGo. **The same slot cannot be booked twice**: a guardrail checks every booking against the computed open slots and the ledger refuses an overlap. Today a booking is a test made by hand (the Schedule page, or `slots --book`); the agent books from a conversation in a later piece |
-| `serve` | The local server for the page, on 127.0.0.1 only. It rebuilds `leads.json`, runs `plan`, writes `data/liberty-dog-spa/state.json`, then serves `web/` and the page's data. Its only write requests are the four approval actions and the two booking actions (book a test, cancel), accepted from its own page only. It sends nothing |
+| `serve` | The local server for the page, on 127.0.0.1 only. It rebuilds `leads.json`, runs `plan`, writes `data/liberty-dog-spa/state.json`, then serves `web/` and the page's data. Its only write requests are the four approval actions, the two booking actions (book a test, cancel), saving, testing or removing the API key, and "write this draft", accepted from its own page only. It sends nothing to a customer |
 | Page | `web/index.html`: the local page, copied from the Nick demo `01-main`. Local only, never published. It shows the real leads the agent works on, their states and counts, and the date the data is from. What was changed: `web/live-agent-notes.md` |
-| Tests | 150 tests: the SELECT-only rule, the company scope, the lead definitions, the page's data (`state.json`), the local server, every guardrail (allowed and blocked), the ledger, the plan, every approval action and endpoint with its refusals, and open slots, the backtest, bookings and the double-booking guardrail |
+| Tests | 186 tests: the SELECT-only rule, the company scope, the lead definitions, the page's data (`state.json`), the local server, every guardrail (allowed and blocked), the ledger, the plan, every approval action and endpoint with its refusals, open slots, the backtest, bookings and the double-booking guardrail, and the outgoing check, the API key file and the model's writing with a stand-in for the model |
 
-No model is called in these pieces. Nothing pulls from Redshift on its own: to see newer data, run `snapshot` again by hand.
+A model is called only when you saved a key and ask for a draft or press Test; the tests never call one. Nothing pulls from Redshift on its own: to see newer data, run `snapshot` again by hand.
 
 ## How to run
 
@@ -54,6 +60,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # first tim
 .venv/bin/python -m runtime check
 .venv/bin/python -m runtime leads --monitor
 .venv/bin/python -m runtime plan
+.venv/bin/python -m runtime write --dry-run
 .venv/bin/python -m runtime slots --days 14
 .venv/bin/python -m runtime serve
 .venv/bin/python -m unittest discover -s tests
@@ -63,7 +70,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # first tim
 - `snapshot --only customers,pets` refreshes some tables. `snapshot --list` shows the table names.
 - If it fails with an SSO or token error, run `aws sso login --profile moego` and try again.
 - `leads --monitor --all` lists every lead that has not booked, not only the ones the agent works on. Leads are shown by id only.
-- `plan --dry-run` shows what `plan` would queue and writes nothing. Running `plan` twice queues nothing new. The wording of a draft is a fixed placeholder for now (`shops/liberty-dog-spa/playbooks/new-lead-templates.yaml`); the model writes the real text in a later piece.
+- `plan --dry-run` shows what `plan` would queue and writes nothing. Running `plan` twice queues nothing new. A draft is queued with a fixed placeholder wording (`shops/liberty-dog-spa/playbooks/new-lead-templates.yaml`); the model then writes its own in its place.
+- `write` has the model write every waiting draft that still has the placeholder wording, and rewrite the ones you commented on. It needs the API key saved in the page and prints counts only. `write --dry-run` calls nothing and writes nothing: it builds each request and says how many would be sent and how many the outgoing check would refuse. `write --limit 3` stops after three drafts.
 - `slots --days 14` lists open times for the service named in `shops/liberty-dog-spa/rules.yaml` (`booking.list_service`, a default); `--service bath_s` picks another service from `services.yaml`. `slots --book STAFF_ID@2026-12-29T13:00` makes a local test booking of an open time (add `--lead CUSTOMER_ID` to make it for a lead), and `slots --cancel BOOKING_ID` cancels one. The staff ids are in the list `slots` prints.
 
 ## The page
@@ -81,9 +89,19 @@ Start it with `.venv/bin/python -m runtime serve` and open `http://127.0.0.1:877
 | The Done tab and the "Opted out" number: leads closed without a booking | Real rows for a real STOP reply; marked "simulated" or "typed" otherwise |
 | Dashboard, "Needs you": the drafts waiting for your approval, each with Approve, Edit, Ask for a rewrite and Reject. The same four buttons are under the draft in the lead's drawer | The ledger |
 | Memory: your edits, rejection reasons and comments | The shop's memory file |
+| Memory, "Settings": the API key (set or not, last four characters), the model, whether real message text may go to the model, and the log of what went to the model | The key file, the ledger |
 | Schedule: the bookings made in this test (day, time, groomer, pet, lead, service, where it came from, origin), then the open first-visit times by day and groomer, with the backtest result | The ledger and the snapshot |
 
 A test booking on the Schedule page: click an open time, choose a lead or "no lead", then "Book as a test". The booking appears in the table marked "typed", and that time is no longer offered. "Cancel" frees it again. A test booking for a lead shows that lead as booked (typed) and ends its follow-up, so a waiting draft of that lead is withdrawn; the real numbers do not change. The shop's real appointments are never listed, only counted per day.
+
+Letting the agent write (piece 5):
+
+1. Open Memory. Under "Settings", paste your Anthropic API key and press "Save key", then "Test". The test makes one small call and says whether the key works with the model.
+2. Open the Dashboard. On top of "Needs you", press "Write N drafts with the agent", or press "Write with the agent" under one draft. Each draft takes a few seconds. The new wording appears in the draft, marked "Written by the agent", with the agent's one-line note. It still waits for you.
+3. "Ask for a rewrite" on a draft: write what should change. The agent writes a new draft at once, and that one waits for your approval again. Your comment is kept in Memory and given to the agent for every later draft.
+4. "Show what went to the model" under Settings lists every call: the request and the answer.
+
+If the agent cannot write a draft (no key, the API refused, the outgoing check found a phone, an email or a name), the draft keeps its wording and the reason is shown on it.
 
 Approving a draft:
 
@@ -91,7 +109,7 @@ Approving a draft:
 |---|---|
 | Approve | The draft becomes "Approved · not delivered". Nothing is sent |
 | Edit | Change the wording, then "Save and approve". The first wording is kept and shown as "Before your edit" |
-| Ask for a rewrite | Write what should change. The draft then waits for a rewrite, which needs the model (piece 5); until then nothing else can be done with that draft |
+| Ask for a rewrite | Write what should change. With an API key set, the agent writes a new draft at once and it waits for your approval again. With no key the draft waits for a rewrite until you add one and press "Write the rewrite now" |
 | Reject | Give a reason. That step is dropped for that lead and `plan` does not queue it again |
 
 One action per draft: a second one is refused. If a guardrail blocks the lead by the time you approve (say it opted out), the approval is refused, the draft is withdrawn and the page says why.

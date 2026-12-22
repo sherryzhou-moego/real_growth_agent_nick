@@ -4,7 +4,7 @@ Everything here is read from shops/<shop>/ and checked on load. It is content, n
 shop swaps the files. What a file may not do is weaken a guardrail (core/guardrails.py): the fixed
 skip list cannot be shortened and the send hours cannot be wider than the code's outer limit.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import yaml
 
@@ -35,6 +35,7 @@ class Content:
     hours: tuple                 # (start, end) as times, shop time
     templates: dict              # step id -> placeholder text
     rules: dict                  # rules.yaml as written, for the pieces that read the rest of it
+    tone: str = ""               # playbooks/new-lead.md: tone and wording guidance, for the model (piece 5)
 
     @property
     def step_ids(self):
@@ -88,9 +89,11 @@ def load(shop: Shop) -> Content:
             raise SystemExit(f"Missing shop content: {path}")
         loaded[name] = yaml.safe_load(path.read_text()) or {}
     try:
-        return parse(loaded["playbook"], loaded["rules"], loaded["templates"])
+        parsed = parse(loaded["playbook"], loaded["rules"], loaded["templates"])
     except (ValueError, KeyError) as err:
         raise SystemExit(f"Shop content for {shop.slug} is not usable: {err}")
+    tone = folder / "playbooks" / "new-lead.md"      # optional: guidance for the model, not a rule code checks
+    return replace(parsed, tone=tone.read_text().strip()) if tone.is_file() else parsed
 
 
 def render(text, shop: Shop, first_name="", pet_name="") -> str:
