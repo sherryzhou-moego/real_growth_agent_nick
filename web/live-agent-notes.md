@@ -83,8 +83,27 @@ The data comes from the ledger through `state.json` (`leads[].plan`, `queue`, `t
 
 Counts stay real: the numbers on top and the Dashboard use `task.by_state` and `task.closed_by_state`. A lead that a simulated or typed event closed moves to the Done tab with its origin on the pill, and the numbers do not change.
 
-Still the demo's own content: the task's flow chart, steps, wording and Settings. `state.json` → `playbook` holds the real steps for the piece that replaces them. "Needs you" on the Dashboard is still empty: piece 3b puts the drafts there.
+Still the demo's own content: the task's flow chart, steps, wording and Settings. `state.json` → `playbook` holds the real steps for the piece that replaces them. "Needs you" on the Dashboard was empty until piece 3b put the drafts there (next section).
+
+## Piece 3b (December 22, 2026): approval and Memory
+
+The page now writes, through four requests only: `POST /api/messages/<id>/approve`, `/edit`, `/reject`, `/comment` (`core/serve.py`, `core/approval.py`; see `../docs/handover/piece-3b-handover.md`). Search `index.html` for `piece 3b` (10 marked lines) and the names below. CSS classes start with `la-` (actions) and `lm-` (Memory), at the end of the `<style>` block.
+
+| What | How |
+|---|---|
+| The four actions | `liveActHtml(m)` draws them under a waiting draft: Approve, Edit, Ask for a rewrite, Reject. Used in the drawer (`livePlanHtml`) and in "Needs you" (`liveNeeds`). For a message that is no longer a waiting draft it draws what stands with it (`m.state_label`, and the user's note) |
+| The open form | `LIVE.act = { id, mode, text0, value, busy, error }`. `liveActOpen` opens it, the `input` listener keeps what is typed in `value` without a redraw, `liveActSync` puts it back after a redraw, so a poll does not lose typing |
+| Sending | `liveActSend(id, mode)` posts JSON, then calls `liveFetch()` at once, so the list, the drawer and "Needs you" change without waiting for the poll. `livePoll` is now `liveFetch` plus the timer |
+| A refusal | An input error stays in the form (`LIVE.act.error`). When the message itself changed (already settled, or a guardrail withdrew it) the form closes and `LIVE.flash = { who, text }` shows the reason on that lead: in its drawer, in its "Needs you" row, or on top of "Needs you" when the row is gone |
+| A message's state | `m.state` from `state.json`: `draft`, `rewrite` (a draft waiting for a rewrite), `approved`, `rejected`, `withdrawn`. `liveMsgWord(m)` is the short word for the list's Next column. `m.blocked` lists the guardrails that block a waiting draft now: such a draft shows the reason and no buttons |
+| Dashboard "Needs you" | `liveNeeds()` replaces `renderNeeds()` while the lead task is live: the first four waiting drafts, "Show all" for the rest and for the drafts that are not for the user to approve (waiting for a rewrite, or blocked). `liveWaits(q)` decides which is which. The lead's name opens its drawer (`data-lawho`). The demo's `NEEDS` entries are never shown |
+| Memory page | `liveMemory(el)` replaces the demo's Memory content: the entries of `state.json` → `memory`, grouped as comments, rejection reasons and edits. Read-only; the demo's "Teach" box is not shown |
+| Dashboard card | Its last line counts the drafts that wait for the user and the approved ones ("approved, not delivered") |
+
+An approved message is shown as "Approved · not delivered": there is no customer simulator before piece 7a and nothing is ever sent.
+
+Still the demo's own content: the Ask chat, the task's flow chart, steps, wording and Settings, "Passed on to you" on the Dashboard.
 
 ## Preview
 
-`python -m runtime serve` from `growth-agent-runtime/`, then `http://127.0.0.1:8775/`. From Claude Code: the `growth-agent-web` entry in `../../.claude/launch.json` runs the same command.
+`python -m runtime serve` from `growth-agent-runtime/`, then `http://127.0.0.1:8775/`. A `serve` started before a code change still runs the old code (the page is read from disk, the server is not): restart it. From Claude Code: the `growth-agent-web` entry in `../../.claude/launch.json` runs the same command.

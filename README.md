@@ -21,7 +21,7 @@ Everything the project needs is here, so the folder can be handed over as one pi
 
 The only thing it uses from outside is `../tools/rsq.sh`, the read-only Redshift script, and only `snapshot` needs it.
 
-## What exists now (pieces 1, 2a, 2b and 3a of the plan)
+## What exists now (pieces 1, 2a, 2b, 3a and 3b of the plan)
 
 | Part | What it does |
 |---|---|
@@ -34,9 +34,11 @@ The only thing it uses from outside is `../tools/rsq.sh`, the read-only Redshift
 | Guardrails (3a) | `core/guardrails.py`: consent, opt-out, skip, one message per step, send hours. Code only: no rule file and no model can switch one off |
 | Ledger (3a) | `data/liberty-dog-spa/state.sqlite`: the approval queue, opt-outs and other lead events, what the guardrails blocked. Every row is marked `real`, `simulated` or `typed` |
 | `plan` (3a) | Works out each lead's next step, runs the guardrails, and queues one draft for every lead that is due. Prints what was queued and what each guardrail blocked, as counts. **A draft is a row in a local file: nothing is sent** |
-| `serve` | The local server for the page, on 127.0.0.1 only. It rebuilds `leads.json`, runs `plan`, writes `data/liberty-dog-spa/state.json`, then serves `web/` and the page's data. It answers read requests only and sends nothing |
+| Approval (3b) | In the page, a waiting draft can be approved, edited and approved, rejected with a reason, or sent back with a comment asking for a rewrite. Each action is a row in the ledger (who, when, the note, the text before and after). The guardrails run again before an approval. **An approved message is delivered nowhere**: it stays in the ledger as `approved` until the customer simulator exists |
+| Memory (3b) | `shops/liberty-dog-spa/memory/feedback.jsonl`: the user's edits, rejection reasons and comments, one per line, with placeholders in place of names and no phone or email. The model reads it from piece 5; the Memory page shows it |
+| `serve` | The local server for the page, on 127.0.0.1 only. It rebuilds `leads.json`, runs `plan`, writes `data/liberty-dog-spa/state.json`, then serves `web/` and the page's data. Its only write requests are the four approval actions, accepted from its own page only. It sends nothing |
 | Page | `web/index.html`: the local page, copied from the Nick demo `01-main`. Local only, never published. It shows the real leads the agent works on, their states and counts, and the date the data is from. What was changed: `web/live-agent-notes.md` |
-| Tests | 84 tests: the SELECT-only rule, the company scope, the lead definitions, the page's data (`state.json`), the local server, every guardrail (allowed and blocked), the ledger and the plan |
+| Tests | 110 tests: the SELECT-only rule, the company scope, the lead definitions, the page's data (`state.json`), the local server, every guardrail (allowed and blocked), the ledger, the plan, and every approval action and endpoint with its refusals |
 
 No model is called in these pieces. Nothing pulls from Redshift on its own: to see newer data, run `snapshot` again by hand.
 
@@ -73,11 +75,25 @@ Start it with `.venv/bin/python -m runtime serve` and open `http://127.0.0.1:877
 | "Planned" in the lead list and the drawer: the next step, and its draft when the step is due, marked "Draft · simulated · not sent" | The ledger (`plan`) |
 | "No message" with the reason, for a lead a guardrail blocks (no permission to text, opted out) | The guardrails |
 | The Done tab and the "Opted out" number: leads closed without a booking | Real rows for a real STOP reply; marked "simulated" or "typed" otherwise |
+| Dashboard, "Needs you": the drafts waiting for your approval, each with Approve, Edit, Ask for a rewrite and Reject. The same four buttons are under the draft in the lead's drawer | The ledger |
+| Memory: your edits, rejection reasons and comments | The shop's memory file |
+
+Approving a draft:
+
+| Button | What happens |
+|---|---|
+| Approve | The draft becomes "Approved · not delivered". Nothing is sent |
+| Edit | Change the wording, then "Save and approve". The first wording is kept and shown as "Before your edit" |
+| Ask for a rewrite | Write what should change. The draft then waits for a rewrite, which needs the model (piece 5); until then nothing else can be done with that draft |
+| Reject | Give a reason. That step is dropped for that lead and `plan` does not queue it again |
+
+One action per draft: a second one is refused. If a guardrail blocks the lead by the time you approve (say it opted out), the approval is refused, the draft is withdrawn and the page says why.
 
 - The page shows the owner's first name, the pet's name and breed, and message text. It never shows a last name, a phone or an email; phone numbers and email addresses inside a message are replaced with `[phone]` and `[email]`.
 - The page asks the server for changes every 3 seconds, so a new `state.json` shows up without a reload. It shows newer shop data only after a new hand-run `snapshot` and a restart of `serve`.
-- Leads, their messages and every count are marked `real`. The agent's drafts are marked `simulated` and are kept out of the real counts. Nothing has been sent. Approving, editing and rejecting a draft comes with piece 3b.
-- Still the demo's own content: Memory, the Ask chat, the task's steps and Settings, and "Passed on to you" on the Dashboard.
+- Leads, their messages and every count are marked `real`. The agent's drafts are marked `simulated` and are kept out of the real counts. Nothing has been sent, approved drafts included.
+- Still the demo's own content: the Ask chat, the task's steps and Settings, and "Passed on to you" on the Dashboard.
+- A `serve` that was started before a code change keeps running the old code: stop it and start it again.
 
 ## The local data is real
 

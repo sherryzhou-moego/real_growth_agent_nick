@@ -1,17 +1,31 @@
 """`serve`: the local server for the page (plan section 1.10).
 
-Bound to 127.0.0.1 and nothing else. It serves the files in web/ and one data endpoint:
+Bound to 127.0.0.1 and nothing else. It serves the files in web/ and these endpoints:
 
-    GET /api/state    data/<shop>/state.json, read from disk on every request, with an ETag
-                      (the page polls it and gets 304 while nothing changed)
+    GET  /api/state                     data/<shop>/state.json, read from disk on every request, with an
+                                        ETag (the page polls it and gets 304 while nothing changed)
+    POST /api/messages/<id>/approve     the user's decision on a waiting draft (piece 3b; core/approval.py).
+    POST /api/messages/<id>/edit        Body: JSON. edit needs {"text": ...}; reject and comment need
+    POST /api/messages/<id>/reject      {"note": ...}. The answer is JSON: {"ok": true, ...} or
+    POST /api/messages/<id>/comment     {"ok": false, "why": code, "error": words, "detail": [...]}
 
-Read-only: no other method is answered. It never touches Redshift or a model, and sends nothing.
+A write is answered only when all of these hold (`_write_ok`):
+  - the Host header is this server's own address (the same check as every GET);
+  - the Origin header, when the browser sends one, is this server's own origin, and Sec-Fetch-Site,
+    when sent, is same-origin: a page on another site cannot post here;
+  - the body is declared `application/json`, which a cross-site form cannot send without a
+    preflight, and no preflight (OPTIONS) is ever answered. No CORS header is ever sent.
+
+It never touches Redshift or a model, and sends nothing: an approved message stays in the ledger.
 On start it runs the plan (core/planner.py), which queues drafts in the local ledger; see `run`.
-Later pieces add their endpoints here (approve, edit, comment, reject, send as customer, ...).
+Later pieces add their endpoints here (send as customer, advance the clock, ask, the API key, ...).
 """
+import json
+import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
+from core import approval
 from core.shop import ROOT, Shop
 from core.state import state_path, write_state
 
@@ -19,6 +33,8 @@ HOST = "127.0.0.1"          # fixed on purpose: the page holds real customer dat
 DEFAULT_PORT = 8775
 WEB_DIR = ROOT / "web"
 SERVED_SUFFIXES = (".html", ".js", ".css", ".svg", ".png", ".jpg", ".ico", ".woff2")
+MAX_BODY = 16 * 1024        # bytes of a POST body
+_MESSAGE_ACTION = re.compile(r"^/api/messages/([1-9]\d{0,11})/(approve|edit|reject|comment)$")
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -47,6 +63,64 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_HEAD(self):
         return self.send_error(405)
+
+    def do_OPTIONS(self):
+        return self.send_error(405)          # no preflight is answered: nothing here is for another origin
+
+    # ── writes (piece 3b) ──
+    def _json(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _refuse(self, status, why, error, detail=None):
+        return self._json(status, {"ok": False, "why": why, "error": error, "detail": detail or []})
+
+    def _write_ok(self):
+        """None when the request may write, else (status, why, words)."""
+        if not self._host_ok():
+            return 403, "local_only", "Local use only"
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in {f"http://{h}" for h in self.allowed_hosts}:
+            return 403, "other_origin", "Local use only"
+        if self.headers.get("Sec-Fetch-Site") not in (None, "same-origin"):
+            return 403, "other_origin", "Local use only"
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+            return 415, "not_json", "Send JSON"
+        return None
+
+    def do_POST(self):
+        self.close_connection = True         # a refused body is not read, so the connection is not reused
+        bad = self._write_ok()
+        if bad:
+            return self._refuse(*bad)
+        found = _MESSAGE_ACTION.match(self.path.split("?", 1)[0])
+        if not found:
+            return self._refuse(404, "not_found", "No such endpoint")
+        try:
+            length = int(self.headers.get("Content-Length") or "")
+        except ValueError:
+            return self._refuse(411, "no_length", "Content-Length is needed")
+        if length < 0 or length > MAX_BODY:
+            return self._refuse(413, "too_long", "The request is too large")
+        try:
+            body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        except (ValueError, UnicodeDecodeError):
+            return self._refuse(400, "bad_json", "The request is not valid JSON")
+        if not isinstance(body, dict) or set(body) - {"text", "note"} or any(not isinstance(v, str) for v in body.values()):
+            return self._refuse(400, "bad_fields", "Only the text fields `text` and `note` are accepted")
+        message_id, action = int(found.group(1)), found.group(2)
+        if action == "edit" and "text" not in body:
+            return self._refuse(400, "text_required", "The message is empty")
+        try:
+            result = approval.act(self.shop, message_id, action, text=body.get("text") if action == "edit" else None,
+                                  note=body.get("note") if action in ("reject", "comment") else None)
+        except approval.Refused as err:
+            return self._refuse(err.status, err.why, err.message, err.detail)
+        return self._json(200, result)
 
     def _state(self):
         path = state_path(self.shop)

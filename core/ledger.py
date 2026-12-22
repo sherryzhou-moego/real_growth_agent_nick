@@ -4,6 +4,8 @@ Tables (piece 3a; later pieces add the conversation log, bookings, tags and prop
 
   timed_messages   the approval queue. One row per timed message: step, channel, text (with
                    placeholders, no names), status (draft, approved, delivered, rejected), origin
+  message_actions  what the user did with a timed message (piece 3b): approve, edit, reject, comment.
+                   Who, when, the note, the text before and after. One row per action
   lead_events      what happened to a lead outside the snapshot: opt_out, hand_off, declined, booking.
                    The opt_out rows are the local suppression list
   guardrail_hits   every time a guardrail blocked a lead or a message, by run
@@ -37,7 +39,20 @@ from core.shop import Shop
 ORIGINS = ("real", "simulated", "typed")
 STATUSES = ("draft", "approved", "delivered", "rejected")
 EVENT_KINDS = ("opt_out", "hand_off", "declined", "booking")
-SCHEMA_VERSION = "1"
+ACTIONS = ("approve", "edit", "reject", "comment")      # what the user can do with a waiting draft (plan 1.3, step 4)
+ACTOR_USER = "user"
+USER_REJECT = "user: "                 # prefix of timed_messages.reason when the user rejected a draft
+REWRITTEN = "rewritten: "              # prefix when a rewrite replaced it (piece 5 writes the new draft)
+SCHEMA_VERSION = "2"
+# Columns added to timed_messages after version 1; added to an older file on open (`_migrate`).
+_ADDED_COLUMNS = {"original_text": "TEXT", "rewrite_requested": "INTEGER NOT NULL DEFAULT 0", "rewrite_of": "INTEGER"}
+
+
+class Refused(Exception):
+    """An action on a timed message that the ledger does not allow. `why` is a short code."""
+    def __init__(self, why, message):
+        super().__init__(message)
+        self.why = why
 
 _SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -57,8 +72,26 @@ CREATE TABLE IF NOT EXISTS timed_messages (
     reason TEXT,
     written_by TEXT NOT NULL DEFAULT 'template',
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    original_text TEXT,                             -- the text before the user's first edit; NULL = never edited
+    rewrite_requested INTEGER NOT NULL DEFAULT 0,   -- 1 = the user commented and asked for a rewrite; still a draft
+    rewrite_of INTEGER                              -- the draft this one rewrites
 );
+CREATE TABLE IF NOT EXISTS message_actions (
+    id INTEGER PRIMARY KEY,
+    message_id INTEGER NOT NULL,
+    customer_id INTEGER NOT NULL,
+    action TEXT NOT NULL CHECK (action IN {ACTIONS}),
+    actor TEXT NOT NULL,
+    origin TEXT NOT NULL CHECK (origin IN {ORIGINS}),
+    at INTEGER NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    text_before TEXT,
+    text_after TEXT,
+    status_before TEXT NOT NULL,
+    status_after TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS message_actions_message ON message_actions (message_id);
 CREATE INDEX IF NOT EXISTS timed_messages_lead ON timed_messages (customer_id);
 CREATE TABLE IF NOT EXISTS lead_events (
     id INTEGER PRIMARY KEY,
@@ -97,11 +130,20 @@ class Ledger:
         self.con = sqlite3.connect(path)
         self.con.row_factory = sqlite3.Row
         self.con.executescript(_SCHEMA)
-        self.con.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
+        self._migrate()
         if as_of is not None:
             self.con.execute("INSERT OR IGNORE INTO meta VALUES ('snapshot_as_of', ?)", (as_of,))
         self.con.commit()
         self.dirty = False
+
+    def _migrate(self):
+        """Bring a file made by an earlier piece up to this schema. Adds, never drops."""
+        have = {r[1] for r in self.con.execute("PRAGMA table_info(timed_messages)")}
+        for name, kind in _ADDED_COLUMNS.items():
+            if name not in have:
+                self.con.execute(f"ALTER TABLE timed_messages ADD COLUMN {name} {kind}")
+        self.con.execute("INSERT INTO meta VALUES ('schema_version', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                         (SCHEMA_VERSION,))
 
     # ── reading ──
     @property
@@ -120,6 +162,12 @@ class Ledger:
     def message(self, message_id):
         row = self.con.execute("SELECT * FROM timed_messages WHERE id = ?", (message_id,)).fetchone()
         return dict(row) if row else None
+
+    def actions(self, message_id=None) -> list:
+        sql, args = "SELECT * FROM message_actions", []
+        if message_id is not None:
+            sql, args = sql + " WHERE message_id = ?", [message_id]
+        return [dict(r) for r in self.con.execute(sql + " ORDER BY id", args)]
 
     def events(self, origins=None) -> dict:
         """{customer_id: [event, ...]} in the shape core.leads.classify reads: at, kind, origin.
@@ -181,6 +229,74 @@ class Ledger:
                          "updated_at = ? WHERE id = ?", (status, reason, outcome, int(time.time()), message_id))
         self._wrote()
 
+    def act(self, message_id, action, note="", text=None, actor=ACTOR_USER, at=None) -> dict:
+        """The user's decision on a waiting draft (plan 1.3, step 4). Returns the message as it is now.
+
+          approve   draft -> approved
+          edit      the text is replaced (the first text is kept in original_text), then draft -> approved
+          reject    draft -> rejected, with the user's reason; `plan` never queues that step again
+          comment   stays a draft, marked rewrite_requested: it waits for a new draft (piece 5)
+
+        One action per message: anything that is not a draft, or a draft already waiting for a
+        rewrite, raises Refused. Nothing is delivered: `delivered` is set by the simulator (piece 7a).
+        The caller runs the guardrails before approve and edit (core/approval.py).
+        """
+        if action not in ACTIONS:
+            raise Refused("unknown_action", f"unknown action {action!r}")
+        msg = self.message(message_id)
+        if msg is None:
+            raise Refused("not_found", "no such message")
+        if msg["status"] != "draft":
+            raise Refused("not_draft", f"this message is already {msg['status']}")
+        if msg["rewrite_requested"]:
+            raise Refused("awaiting_rewrite", "this draft is already waiting for a rewrite")
+        note = (note or "").strip()
+        if action in ("reject", "comment") and not note:
+            raise Refused("note_required", "a reason is needed" if action == "reject" else "a comment is needed")
+        if action == "edit" and (not (text or "").strip() or text == msg["text"]):
+            raise Refused("text_required", "the edited text is empty or unchanged")
+        now = int(time.time() if at is None else at)
+        after = {"approve": "approved", "edit": "approved", "reject": "rejected", "comment": "draft"}[action]
+        sets, args = ["status = ?", "updated_at = ?"], [after, now]
+        if action == "edit":
+            sets += ["text = ?", "original_text = COALESCE(original_text, text)", "written_by = ?"]
+            args += [text, "user_edit"]
+        elif action == "reject":
+            sets, args = sets + ["reason = ?"], args + [USER_REJECT + note]
+        elif action == "comment":
+            sets.append("rewrite_requested = 1")
+        # The WHERE repeats the checks, so two requests at once cannot both act on one draft.
+        cur = self.con.execute(f"UPDATE timed_messages SET {', '.join(sets)} WHERE id = ? AND status = 'draft' "
+                               f"AND rewrite_requested = 0", args + [message_id])
+        if cur.rowcount != 1:
+            self.con.rollback()
+            raise Refused("not_draft", "this message was changed by another action")
+        self.con.execute(
+            "INSERT INTO message_actions (message_id, customer_id, action, actor, origin, at, note, text_before, text_after, "
+            "status_before, status_after) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (message_id, msg["customer_id"], action, actor, msg["origin"], now, note, msg["text"],
+             text if action == "edit" else msg["text"], msg["status"], after))
+        self._wrote()
+        return self.message(message_id)
+
+    def add_rewrite(self, message_id, text, written_by="model") -> int:
+        """A new draft in place of one the user commented on (plan 1.3: "a rewrite comes back as a new
+        draft and waits again"). The old draft becomes `rejected` with a reason starting `rewritten:`.
+        Nothing calls this before piece 5, which has the model to rewrite with."""
+        msg = self.message(message_id)
+        if msg is None or msg["status"] != "draft" or not msg["rewrite_requested"]:
+            raise Refused("not_awaiting_rewrite", "this message is not waiting for a rewrite")
+        now = int(time.time())
+        cur = self.con.execute(
+            "INSERT INTO timed_messages (customer_id, step, channel, text, status, origin, consent_tier, due_at, send_at, "
+            "written_by, created_at, updated_at, rewrite_of) VALUES (?,?,?,?,'draft',?,?,?,?,?,?,?,?)",
+            (msg["customer_id"], msg["step"], msg["channel"], text, msg["origin"], msg["consent_tier"], msg["due_at"],
+             msg["send_at"], written_by, now, now, message_id))
+        self.con.execute("UPDATE timed_messages SET status = 'rejected', reason = ?, updated_at = ? WHERE id = ?",
+                         (f"{REWRITTEN}replaced by message {cur.lastrowid}", now, message_id))
+        self._wrote()
+        return cur.lastrowid
+
     def add_event(self, customer_id, kind, origin, at, reason="") -> int:
         cur = self.con.execute("INSERT INTO lead_events (customer_id, kind, origin, at, reason) VALUES (?,?,?,?,?)",
                                (customer_id, kind, origin, int(at), reason))
@@ -199,7 +315,7 @@ class Ledger:
 
     def reset_simulated(self):
         """Clear simulated and typed rows and nothing else, so a run can be repeated (plan 1.6)."""
-        for table in ("timed_messages", "lead_events", "guardrail_hits"):
+        for table in ("timed_messages", "message_actions", "lead_events", "guardrail_hits"):
             self.con.execute(f"DELETE FROM {table} WHERE origin IN ('simulated', 'typed')")
         self.con.execute("DELETE FROM lead_clock")
         self._wrote()

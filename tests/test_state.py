@@ -253,7 +253,7 @@ class Server(unittest.TestCase):
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/state", data=b"{}", method="POST")
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(req, timeout=5)
-        self.assertEqual(ctx.exception.code, 501)
+        self.assertEqual(ctx.exception.code, 415)      # a write that is not JSON; the write endpoints are in test_approval.py
 
 
 if __name__ == "__main__":

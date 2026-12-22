@@ -2267,6 +2267,27 @@
   .demo-dock .dock-dot, .demo-dock .dock-label, .demo-dock .dock-back,
   [data-goto="reports"], [data-goto="insight"], [data-goto="business"], [data-goto="clients"], [data-goto="can"],
   [data-bknew] { display: none !important; }
+  /* ── 03-live-agent (piece 3b): approval. The four actions on a waiting draft (drawer and Dashboard "Needs you"),
+     what stands with a message after one, and the Memory page's entries. ── */
+  .la { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+  .la-btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .la-box { width: 100%; min-height: 34px; padding: 8px 11px; border-radius: 8px; border: 1px solid var(--n-300); background: var(--n-0); font: inherit; font-size: 13px; line-height: 18px; color: var(--n-900); resize: vertical; }
+  .la-box:focus { outline: 2px solid var(--brand-200); border-color: var(--brand-600); }
+  .la-hint { font-size: 12px; line-height: 16px; color: var(--n-600); }
+  .la-err { padding: 7px 10px; border-radius: 8px; background: var(--danger-50); color: var(--danger-700); font-size: 12.5px; line-height: 17px; font-weight: 600; }
+  .la-done { padding: 8px 11px; border-radius: 10px; font-size: 12.5px; line-height: 17px; background: var(--n-200); color: var(--n-800); gap: 3px; }
+  .la-done.approved { background: var(--success-50); color: var(--success-600); }
+  .la-done.rejected, .la-done.withdrawn { background: var(--danger-50); color: var(--danger-700); }
+  .la-done q { color: var(--n-800); font-style: italic; }
+  .la-btn-no { color: var(--danger-700); }
+  .ny-rows.la-rows { grid-template-columns: minmax(0, 1fr); }
+  .ny-row.la-row { animation: none; padding: 12px 14px 14px; gap: 8px; }
+  .ny-row.la-row .sms-bubble { max-width: none; align-self: stretch; }
+  .ny-row.la-row.quiet { background: transparent; border: 1px dashed var(--n-300); }
+  .la-more { margin: 0 10px 10px; }
+  .lm-text { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; line-height: 17px; color: var(--n-700); margin-top: 3px; }
+  .lm-text b { color: var(--n-900); font-weight: 600; }
+  .lm-empty { padding: 16px 18px; font-size: 13px; color: var(--n-600); }
 </style>
 </head>
 <body>
@@ -2915,7 +2936,7 @@
   const LIVE_KEY = 'ap:lead:real';
   const LIVE_POLL_MS = 3000;
   const liveEmpty = () => ({ live: true, idle: 'No messages yet', listAll: true, people: [], events: [] });
-  const LIVE = { state: null, etag: null, error: null, data: liveEmpty() };
+  const LIVE = { state: null, etag: null, error: null, data: liveEmpty(), act: null, flash: null };
   const LIVE_SAY = { staff_text: ['Texted by your team', 'Your team · text'], auto_text: ['Automatic text from MoeGo', 'MoeGo automation · text'] };
   function liveEntry(l, e) {
     if (e.kind === 'created') return say('ok', `New lead · ${esc(l.source_label)}`, 'grey');
@@ -2942,7 +2963,7 @@
       ];
       // 03-live-agent (piece 3a): the planned step and its draft come from the ledger (state.json: lead.plan).
       const pl = l.plan, done = LIVE_DONE[l.shown_state] || null;
-      const next = !pl || done ? null : pl.status === 'queued' ? nx(pl.message.send.at_min, `${esc(pl.step_label)} · draft`)
+      const next = !pl || done ? null : pl.status === 'queued' ? nx(pl.message.send.at_min, `${esc(pl.step_label)} · ${liveMsgWord(pl.message)}`)
         : pl.status === 'scheduled' ? nx(pl.send.at_min, esc(pl.step_label)) : null;
       return { id: l.id, first, owner: first, pet: pets.length ? pets.join(', ') : 'no pet on file', live: l, info,
         tags: l.can_text ? [] : ['Cannot be texted'], pref: 'Text', step: done ? null : 1, done, next, talk: l.shown_state === 'replied_not_booked',
@@ -2959,7 +2980,8 @@
   function liveNext(p, now) {
     const pl = p.live.plan;
     if (!pl) return '';
-    if (pl.status === 'queued') return `Planned: ${esc(pl.step_label)} · draft`;
+    if (pl.status === 'queued') return pl.message.state === 'draft' ? `Planned: ${esc(pl.step_label)} · draft` : `${esc(pl.step_label)} · ${liveMsgWord(pl.message)}`;      // piece 3b
+    if (pl.status === 'rejected') return `${esc(pl.step_label)} · rejected by you`;
     if (pl.status === 'scheduled') { const w = fmtNext(pl.send.at_min, now); return `${esc(pl.step_label)}${w ? ` · ${w}` : ''}`; }
     if (pl.status === 'blocked') return `No message · ${LIVE_BLOCK[pl.blocked[0] && pl.blocked[0].guardrail] || 'blocked'}`;      // the drawer gives the full reason
     return esc(pl.status_label);
@@ -2974,14 +2996,156 @@
               <div class="tl-main"><div class="tl-top"><span class="tl-text"><span class="tl-when tnum">${when}</span><span class="tl-what">${what}</span></span></div>${body ? `<div class="tl-body">${body}</div>` : ''}</div>
             </li>`;
     const day = t => `${dowOf(t)} ${fmtHM(t)}`;
-    if (pl.message && (pl.status === 'queued' || pl.status === 'rejected')) {
-      const m = pl.message, word = m.status === 'draft' ? 'Draft' : cap(m.status);
-      return line(`Planned · ${day(m.send.at_min)}`, `${esc(m.step_label)} · waiting for your approval`,
+    const flash = liveFlashHtml(p.id);
+    if (pl.message && (pl.status === 'queued' || pl.status === 'rejected' || pl.status === 'blocked')) {
+      // 03-live-agent (piece 3b): the bubble says what stands with the message, and the four actions sit under a waiting draft.
+      const m = pl.message, word = { draft: 'Draft', rewrite: 'Draft · rewrite requested', approved: 'Approved · not delivered' }[m.state] || cap(m.state);
+      const head = (m.blocked || []).length ? 'blocked by a guardrail' : { draft: 'waiting for your approval', rewrite: 'waiting for a rewrite', approved: 'approved by you, not delivered', rejected: 'rejected by you', withdrawn: 'withdrawn by a guardrail' }[m.state] || esc(m.state);
+      const by = m.written_by === 'template' ? 'Placeholder wording from a fixed template; the agent writes its own from a later version' : m.written_by === 'user_edit' ? 'Edited by you' : 'Written by the agent';
+      return line(`Planned · ${day(m.send.at_min)}`, `${esc(m.step_label)} · ${head}`,
         `<div class="sms-bubble ai${m.channel === 'email' ? ' mail' : ''}"><span class="sms-ts">Growth Agent · ${esc(m.channel)} · ${word} · ${esc(m.origin)} · not sent</span><span>${esc(m.text)}</span></div>
-         <div class="tl-notes"><span class="sms-ts">About this draft</span><span>${esc(m.consent_label)}</span><span>${m.written_by === 'template' ? 'Placeholder wording from a fixed template; the agent writes its own from a later version' : 'Written by the agent'}</span></div>`);
+         <div class="tl-notes"><span class="sms-ts">About this draft</span><span>${esc(m.consent_label)}</span><span>${by}</span>${m.edited ? `<span>Before your edit: ${esc(m.original_text)}</span>` : ''}</div>
+         ${liveActHtml(m)}${flash}`);
     }
     if (pl.status === 'scheduled') return line(`Planned · ${pl.send.at_min > now ? day(pl.send.at_min) : ''}`, `${esc(pl.step_label)} · not due yet, no draft`, '');
-    return line('No message planned', liveWhy(pl), '');
+    return line('No message planned', liveWhy(pl), flash);
+  }
+  /* ── 03-live-agent (piece 3b): approval. A waiting draft has four actions, in the lead's drawer and in the Dashboard's
+     "Needs you": approve, edit and approve, ask for a rewrite (a comment), reject with a reason. Each is one
+     POST /api/messages/<id>/<action> to the local server (core/serve.py); the answer is followed by a poll at once, so the
+     list, the drawer and "Needs you" show the new state. Nothing is ever sent: an approved message stays in the ledger.
+       LIVE.act    the open form or the request under way: { id, mode: 'edit' | 'reject' | 'comment' | 'approve', text0, value, busy, error }
+       LIVE.flash  what the server refused, kept on screen for a while: { who: lead id, text }
+     A message from state.json has m.state: draft, rewrite (a draft waiting for a rewrite), approved, rejected, withdrawn. */
+  const liveMsgWord = m => ({ draft: 'draft', rewrite: 'rewrite requested', approved: 'approved, not delivered', rejected: 'rejected', withdrawn: 'withdrawn' }[m.state] || esc(m.state || 'draft'));
+  const LIVE_ACT = {
+    edit: { go: 'Save and approve', hint: 'Change the wording, then approve it. Your edit is kept in Memory.' },
+    comment: { go: 'Ask for a rewrite', hint: 'Say what should change. The draft then waits for a rewrite; the agent rewrites from a later version.', ph: 'What should change?' },
+    reject: { go: 'Reject', hint: 'This step is dropped for this lead. Your reason is kept in Memory.', ph: 'Why?' }
+  };
+  const liveFlashHtml = who => (LIVE.flash && LIVE.flash.who === who ? `<div class="la"><span class="la-err" role="alert">${esc(LIVE.flash.text)}</span></div>` : '');
+  function liveActHtml(m) {
+    const a = LIVE.act && LIVE.act.id === m.id ? LIVE.act : null;
+    const err = a && a.error ? `<span class="la-err" role="alert">${esc(a.error)}</span>` : '';
+    if (m.state !== 'draft') {
+      return `<div class="la la-done ${esc(m.state)}"><b>${esc(m.state_label)}</b>${m.note ? `<q>${esc(m.note)}</q>` : ''}</div>`;
+    }
+    // A guardrail blocks this draft now (say the lead opted out since it was queued): nothing to approve.
+    if ((m.blocked || []).length) return `<div class="la la-done withdrawn"><b>A guardrail blocks this draft now, so it cannot be approved</b><span>${m.blocked.map(b => esc(b.label)).join(' · ')}</span></div>`;
+    const off = a && a.busy ? ' disabled' : '';
+    if (a && LIVE_ACT[a.mode]) {
+      const x = LIVE_ACT[a.mode];
+      return `<div class="la">
+        ${a.mode === 'reject' ? `<input class="la-box" data-lafield="${m.id}" type="text" maxlength="500" placeholder="${x.ph}" value="${esc(a.text0)}" autocomplete="off"${off} />`
+          : `<textarea class="la-box" data-lafield="${m.id}" rows="${a.mode === 'edit' ? 5 : 2}" maxlength="${a.mode === 'edit' ? 1000 : 500}" placeholder="${x.ph || ''}"${off}>${esc(a.text0)}</textarea>`}
+        <span class="la-hint">${x.hint}</span>${err}
+        <span class="la-btns"><button class="btn btn-primary btn-sm" data-lasend="${m.id}" type="button"${off}>${a.busy ? 'Saving…' : x.go}</button><button class="btn btn-secondary btn-sm" data-lacancel="1" type="button"${off}>Cancel</button></span>
+      </div>`;
+    }
+    return `<div class="la">${err}
+      <span class="la-btns">
+        <button class="btn btn-primary btn-sm" data-lado="${m.id}" type="button"${off}>${a && a.busy ? 'Saving…' : 'Approve'}</button>
+        <button class="btn btn-secondary btn-sm" data-laopen="${m.id}:edit" type="button"${off}>Edit</button>
+        <button class="btn btn-secondary btn-sm" data-laopen="${m.id}:comment" type="button"${off}>Ask for a rewrite</button>
+        <button class="btn btn-secondary btn-sm la-btn-no" data-laopen="${m.id}:reject" type="button"${off}>Reject</button>
+      </span>
+      <span class="la-hint">Approving sends nothing: there is no customer simulator yet, so the message stays here as approved.</span>
+    </div>`;
+  }
+  const liveMsg = id => { const l = LIVE.state && LIVE.state.leads.find(x => x.plan && x.plan.message && x.plan.message.id === id); return l ? { lead: l, m: l.plan.message } : null; };
+  // After a redraw the open form shows the text it was opened with; put back what was typed since.
+  function liveActSync(focus) {
+    const a = LIVE.act;
+    if (!a) return;
+    document.querySelectorAll(`[data-lafield="${a.id}"]`).forEach(el => { if (el.value !== a.value) el.value = a.value; if (focus && el.offsetParent) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+  }
+  function liveActOpen(id, mode) {
+    const hit = liveMsg(id);
+    if (!hit) return;
+    const text0 = mode === 'edit' ? hit.m.text : '';
+    LIVE.act = { id, mode, text0, value: text0, busy: false, error: null };
+    LIVE.flash = null;
+    render(); liveActSync(true);
+  }
+  async function liveActSend(id, mode) {
+    const hit = liveMsg(id), a = LIVE.act && LIVE.act.id === id ? LIVE.act : null;
+    if (!hit || (a && a.busy)) return;
+    const value = a ? a.value.trim() : '';
+    if (mode !== 'approve' && !value) { a.error = mode === 'edit' ? 'The message is empty.' : mode === 'reject' ? 'Give a reason.' : 'Write a comment.'; render(); liveActSync(true); return; }
+    LIVE.act = { id, mode, text0: a ? a.text0 : '', value: a ? a.value : '', busy: true, error: null };
+    render(); liveActSync();
+    let answer = null, failed = null;
+    try {
+      const r = await fetch(`/api/messages/${id}/${mode}`, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(mode === 'edit' ? { text: value } : mode === 'approve' ? {} : { note: value }) });
+      answer = await r.json();
+    } catch (err) { failed = 'The server did not answer. Nothing was changed.'; }
+    if (answer && answer.ok) { LIVE.act = null; LIVE.flash = null; }
+    else {
+      const text = failed || [answer && answer.error, ...((answer && answer.detail) || [])].filter(Boolean).join(' · ') || 'Not saved.';
+      // The message itself changed (someone acted on it, or a guardrail withdrew it): the form goes, the reason stays on the lead.
+      if (answer && ['not_draft', 'awaiting_rewrite', 'guardrail', 'not_found'].includes(answer.why)) { LIVE.act = null; LIVE.flash = { who: hit.lead.id, text }; }
+      else LIVE.act = { ...LIVE.act, busy: false, error: text };
+    }
+    await liveFetch();
+    render(); liveActSync(!!LIVE.act);
+  }
+  // Dashboard "Needs you": the drafts waiting for the user, each with its four actions; under them, the drafts waiting for a rewrite.
+  const liveWaits = q => !q.awaiting_rewrite && !(q.blocked || []).length;
+  const liveNeedsOpen = () => (LIVE.state ? LIVE.state.queue.filter(liveWaits).length : 0);
+  function liveNeeds() {
+    const st = LIVE.state;
+    if (!st) return null;
+    const wait = st.queue.filter(liveWaits), rew = st.queue.filter(q => !liveWaits(q));      // rew: waiting for a rewrite, or blocked by a guardrail
+    const ap = (st.simulated.approval || {}).approved || 0;
+    // What the server refused, when the draft's own row is gone (a guardrail withdrew it).
+    const flash = LIVE.flash && !st.queue.some(q => q.lead_id === LIVE.flash.who) ? [['flash', `<span class="la-err" role="alert">${esc(LIVE.flash.text)}</span>`, 'la la-more']] : [];
+    if (!st.queue.length && !flash.length) return [['ok', `${icon('check', 2.4)}No drafts are waiting for you${ap ? ` · ${ap} approved, not delivered` : ''}`, 'ny-ok']];
+    const keep = LIVE.act ? wait.findIndex(q => q.id === LIVE.act.id) : -1;
+    const shown = state.liveNeedsAll ? wait : wait.slice(0, Math.max(4, keep + 1));
+    const who = q => `
+          <button class="ny-who" data-lawho="${esc(q.lead_id)}" type="button" title="Open this lead">
+            <span class="ny-id"><span class="ny-name"><b>${esc(q.first_name)}</b>${q.pet ? ` · ${esc(q.pet)}` : ''}</span><small>${esc(q.step_label)} · ${esc(q.channel)} · planned ${dowOf(q.send.at_min)} ${fmtHM(q.send.at_min)}</small></span>
+          </button>`;
+    const row = q => [`m${q.id}`, `${who(q)}
+          <div class="sms-bubble ai"><span class="sms-ts">Growth Agent · ${esc(q.channel)} · ${q.awaiting_rewrite ? 'Draft · rewrite requested' : 'Draft'} · ${esc(q.origin)} · not sent</span><span>${esc(q.text)}</span></div>
+          ${liveActHtml(q)}${liveFlashHtml(q.lead_id)}`, `ny-row la-row${liveWaits(q) ? '' : ' quiet'}`];
+    const nRew = rew.filter(q => q.awaiting_rewrite).length, nBlocked = rew.length - nRew;
+    const parts = [['head', `<h2>Needs you · ${wait.length}</h2><span class="ny-rule">${wait.length ? `Draft${wait.length === 1 ? '' : 's'} waiting for your approval` : 'Nothing to approve'}${nRew ? ` · ${nRew} waiting for a rewrite` : ''}${nBlocked ? ` · ${nBlocked} blocked by a guardrail` : ''}${ap ? ` · ${ap} approved, not delivered` : ''} · nothing is sent</span>`, 'ny-head'], ...flash];
+    parts.push(['rows', [...shown, ...(state.liveNeedsAll || !wait.length ? rew : [])].map(row), 'ny-rows la-rows']);
+    if (wait.length > shown.length || state.liveNeedsAll || (rew.length && wait.length)) {
+      const rest = wait.length - shown.length;
+      parts.push(['more', `<button class="btn btn-secondary btn-sm" data-toggle="liveNeedsAll" type="button">${state.liveNeedsAll ? 'Show fewer' : `Show all${rest > 0 ? ` · ${rest} more draft${rest === 1 ? '' : 's'}` : ''}${rew.length ? ` · ${rew.length} not for you to approve` : ''}`}</button>`, 'la-more']);
+    }
+    return parts;
+  }
+  // The Memory page: the shop's memory file (state.json: memory), in place of the demo's content. Read-only here.
+  function liveMemory(el) {
+    const st = LIVE.state, mem = st ? st.memory : null, all = mem ? mem.entries : [];
+    const when = e => { const d = new Date(e.at.replace(' ', 'T') + 'Z'); return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
+    const rowOf = e => `
+        <div class="list-row">
+          <div class="entity-body">
+            <span class="entity-name">${e.kind === 'edit' ? 'You changed the wording' : `“${esc(e.note)}”`}</span>
+            <span class="lm-text">${e.kind === 'edit' ? `<span><b>Before:</b> ${esc(e.before)}</span><span><b>After:</b> ${esc(e.after)}</span>` : `<span><b>The draft was:</b> ${esc(e.before)}</span>`}</span>
+            <span class="entity-sub">${esc(e.step_label)} · ${esc(e.channel)} · ${when(e)}</span>
+          </div>
+          <span class="tag ${e.kind === 'reject' ? 'danger' : e.kind === 'edit' ? 'success' : 'amber'}">${e.kind === 'reject' ? 'Rejected' : e.kind === 'edit' ? 'Edited' : 'Rewrite asked'}</span>
+        </div>`;
+    const sec = (title, kind) => { const rows = all.filter(e => e.kind === kind); return rows.length ? `<div class="sec-divider">${title} · ${rows.length}</div>${rows.map(rowOf).join('')}` : ''; };
+    el.innerHTML = `
+      <div class="page-head">
+        <div>
+          <h1 class="h-page">Memory</h1>
+          <p class="panel-sub">What you told me while approving drafts: your edits, your reasons for rejecting, your comments. I keep them for the drafts I write later.</p>
+        </div>
+      </div>
+      <section class="panel">
+        ${!st ? `<div class="lm-empty">${liveStatus()}</div>` : all.length ? sec('Your comments (rewrite asked)', 'comment') + sec('Your reasons for rejecting', 'reject') + sec('Your edits', 'edit')
+          : '<div class="lm-empty">Nothing yet. Edit a draft, reject one with a reason, or ask for a rewrite: it shows up here.</div>'}
+        ${mem ? `<div class="lm-empty">Kept in <code>${esc(mem.file)}</code> with placeholders in place of names. The agent reads it when it writes its own drafts, from a later version; today the wording is a fixed template.</div>` : ''}
+      </section>
+    `;
   }
   function liveApply(st) {
     LIVE.state = st;
@@ -2991,9 +3155,11 @@
     if (state.drawer && state.drawer.key === LIVE_KEY && !LIVE.data.people.some(p => p.id === state.drawer.who)) state.drawer = null;
     const ui = state.taskUi[LIVE_KEY];
     if (ui && ui.num && ui.num !== 'won' && !st.task.by_state[ui.num] && !(st.task.closed_by_state || {})[ui.num]) ui.num = null;
-    render();
+    if (LIVE.act && !LIVE.act.busy) { const hit = liveMsg(LIVE.act.id); if (!hit || hit.m.state !== 'draft') LIVE.act = null; }      // piece 3b: the draft is gone or settled
+    render(); liveActSync();
   }
-  async function livePoll() {
+  // One read of the state. Also called right after an approval action (piece 3b), so the page does not wait for the next poll.
+  async function liveFetch() {
     try {
       const r = await fetch('/api/state', { cache: 'no-store', headers: LIVE.etag ? { 'If-None-Match': LIVE.etag } : {} });
       if (r.status === 200) { const st = await r.json(); LIVE.etag = r.headers.get('ETag'); LIVE.error = null; liveApply(st); }
@@ -3002,6 +3168,9 @@
     } catch (err) {
       if (!LIVE.error) { LIVE.error = String(err); render(); }
     }
+  }
+  async function livePoll() {
+    await liveFetch();
     setTimeout(livePoll, LIVE_POLL_MS);              // not schedule(): clearTimers() must not stop the poll
   }
   const liveAsOf = () => (LIVE.state ? `${esc(LIVE.state.as_of.label)}, shop time` : '');
@@ -3030,7 +3199,7 @@
             <div class="ds-bar" aria-hidden="true">${segs.map(([k, n]) => `<i class="${k}" style="flex-grow:${n}"></i>`).join('')}</div>
             <div class="ds-key">${segs.map(([k, n, word]) => `<span><i class="${k}"></i><b>${n}</b> ${word}</span>`).join('') || '<span>No open leads</span>'}</div>
           </div>
-          <div class="ds-now"><i class="dot none"></i><span>Not booked, last ${t.work_window_days} days · ${st.queue && st.queue.length ? `${st.queue.length} draft${st.queue.length === 1 ? '' : 's'} waiting for your approval · ` : ''}nothing has been sent</span></div>
+          <div class="ds-now"><i class="dot none"></i><span>Not booked, last ${t.work_window_days} days · ${liveNeedsOpen() ? `${liveNeedsOpen()} draft${liveNeedsOpen() === 1 ? '' : 's'} waiting for your approval · ` : ''}${(st.simulated.approval || {}).approved ? `${st.simulated.approval.approved} approved, not delivered · ` : ''}nothing has been sent</span></div>
         </div>
       </div>
     `;
@@ -6945,6 +7114,7 @@
   }
   // The name he types: kept letter by letter. The box itself is only drawn again once he leaves it (nameAt)
   document.addEventListener('input', e => {
+    if ((e.target.dataset || {}).lafield && LIVE.act) { LIVE.act.value = e.target.value; return; }      // 03-live-agent (piece 3b): kept without a redraw
     const f = flowById(state.panel);
     if (!f || !f.scratch || !(e.target.dataset || {}).bkname) return;
     if (f.draft || e.target.value.trim()) { f.name = e.target.value.trimStart(); render(); }
@@ -8098,8 +8268,9 @@
     const tasks = shownDaily().filter(f => guide || state.week === 1 || started(f));      // 03-live-agent
     const live = DAILY.some(started) || state.week === 1;
     const parts = [['head', renderDashHead()]];
-    const needs = renderNeeds();
-    if (needs) parts.push(['needs', needs, state.needs.length ? 'ny' : 'ny ok']);
+    // 03-live-agent (piece 3b): "Needs you" lists the drafts waiting for approval, from the ledger, not the demo's script.
+    const needs = LIVE_TASKS.includes('lead') ? liveNeeds() : renderNeeds();
+    if (needs) parts.push(['needs', needs, (LIVE_TASKS.includes('lead') ? LIVE.state.queue.length : state.needs.length) ? 'ny' : 'ny ok']);
     const team = renderTeam();
     if (team) parts.push(['team', team, 'ht']);
     if (state.week === 1) parts.push(['report', reportCard(), `panel${state.reportIntro ? ' wr-in' : ''}`]);
@@ -8224,6 +8395,7 @@
 
   /* ── Memory ── */
   function renderMemory(el) {
+    if (LIVE_TASKS.includes('lead')) return liveMemory(el);      // 03-live-agent (piece 3b): the shop's memory file, not the demo's story
     // One line of what was taught: a setting the owner chose, a rule in their words, a decision, or the office's answer.
     const taughtRow = x => {
       const f = x.task ? flowById(x.task) : null;
@@ -8908,6 +9080,16 @@
     const hit = sel => e.target.closest(sel);
     let t;
 
+    // 03-live-agent (piece 3b): approval actions on a waiting draft.
+    if ((t = hit('[data-lado]'))) { liveActSend(Number(t.dataset.lado), 'approve'); return; }
+    if ((t = hit('[data-laopen]'))) { const [id, mode] = t.dataset.laopen.split(':'); liveActOpen(Number(id), mode); return; }
+    if ((t = hit('[data-lasend]'))) { if (LIVE.act) liveActSend(Number(t.dataset.lasend), LIVE.act.mode); return; }
+    if (hit('[data-lacancel]')) { LIVE.act = null; render(); return; }
+    if ((t = hit('[data-lawho]'))) {
+      goTo('autopilot'); state.apFlow = 'lead';
+      state.drawer = { key: LIVE_KEY, who: t.dataset.lawho, toggled: {} };
+      render(); showDetail(); return;
+    }
     if ((t = hit('[data-jump]'))) { jumpToStep(Number(t.dataset.jump)); return; }
     if (hit('[data-canback]')) { canReturn(); return; }
     if (state.phase === 'ready' && plusClick(hit)) return;

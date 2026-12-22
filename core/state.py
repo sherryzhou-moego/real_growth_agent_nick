@@ -5,6 +5,8 @@ Built by code from leads.json (states, counts, funnel; see core/leads.py) and fr
 
 Since piece 3a it also holds the plan: each lead's next step and queued message, the approval queue
 and what the guardrails blocked, from the ledger (core/ledger.py) through core/planner.evaluate.
+Since piece 3b a message also says what the user did with it (approved, edited, rejected, waiting
+for a rewrite), and `memory` holds the entries of the shop's memory file (core/memory.py).
 
 Rules kept here:
 - Every record carries `origin`. Leads, real events, the funnel and the task counts are "real" (from
@@ -29,6 +31,7 @@ from zoneinfo import ZoneInfo
 
 from core import guardrails
 from core.content import render
+from core.memory import FILE_NAME as MEMORY_FILE
 from core.leads import CLOSED_STATES, LEAD_SOURCES, MESSAGE_CODES, OPEN_STATES
 from core.shop import Shop
 
@@ -99,12 +102,33 @@ def message_kind(m):
     return "auto_text"
 
 
-def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, content=None) -> dict:
+def message_state(m) -> tuple:
+    """(word, sentence) for what stands with a timed message, for the page (piece 3b)."""
+    reason = m["reason"] or ""
+    if m["status"] == "draft":
+        return (("rewrite", "You asked for a rewrite. It stays a draft until the agent can rewrite it (a later version)")
+                if m.get("rewrite_requested") else ("draft", "Draft waiting for your approval"))
+    if m["status"] == "approved":
+        return "approved", "Approved by you. Not delivered: there is no customer simulator yet, and nothing is ever sent"
+    if m["status"] == "rejected":
+        if reason.startswith("guardrail:"):
+            return "withdrawn", "Withdrawn: a guardrail blocks this message"
+        if reason.startswith("rewritten:"):
+            return "rewritten", "Replaced by a rewrite"
+        return "rejected", "Rejected by you"
+    return m["status"], m["status"].capitalize()
+
+
+def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, content=None, actions=None, memory=None) -> dict:
     """monitor = the dict in leads.json; con = the snapshot (read-only).
 
     plan = core.planner.evaluate(...) and content = the shop content it used; without them the
     state has no planned steps and an empty queue.
+    actions = Ledger.actions(): what the user did with each message. memory = core.memory.load(shop).
     """
+    by_message = {}
+    for a in actions or ():
+        by_message.setdefault(a["message_id"], []).append(a)
     con.row_factory = sqlite3.Row
     tz = ZoneInfo(shop.timezone)
     as_of_utc = datetime.strptime(monitor["as_of_utc"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
@@ -166,11 +190,25 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             }
             m = d["message"]
             if m:
+                fill = lambda t: mask(render(t, shop, first_name if names.get(cid) else "", my_pets[0]["name"] if my_pets else ""))
+                acts = by_message.get(m["id"], [])
+                word, sentence = message_state(m)
+                lead_plan["status_label"] = sentence if d["status"] in ("queued", "rejected") else lead_plan["status_label"]
                 lead_plan["message"] = {
+                    # Piece 3b: what the user did with it. `state` is one word for the page: draft, rewrite
+                    # (a draft waiting for a rewrite), approved, rejected, withdrawn (by a guardrail), rewritten.
+                    "state": word, "state_label": sentence,
+                    "awaiting_rewrite": bool(m.get("rewrite_requested")), "edited": m.get("original_text") is not None,
+                    "original_text": fill(m["original_text"]) if m.get("original_text") is not None else None,
+                    "note": mask(acts[-1]["note"]) if acts else "",
+                    # A draft a guardrail blocks now: it cannot be approved, and `plan` withdraws it at its next run.
+                    "blocked": lead_plan["blocked"] if m["status"] in ("draft", "approved") else [],
+                    "actions": [{"action": a["action"], "actor": a["actor"], "origin": a["origin"],
+                                 "at": clock_time(a["at"]), "note": mask(a["note"])} for a in acts],
                     "id": m["id"], "status": m["status"], "origin": m["origin"], "step": m["step"],
                     "step_label": lead_plan["step_label"], "channel": m["channel"], "consent_tier": m["consent_tier"],
                     "consent_label": CONSENT_LABELS.get(m["consent_tier"], ""), "written_by": m["written_by"],
-                    "text": mask(render(m["text"], shop, first_name if names.get(cid) else "", my_pets[0]["name"] if my_pets else "")),
+                    "text": fill(m["text"]),
                     "send": clock_time(m["send_at"]), "reason": m["reason"],
                 }
                 if m["status"] == "draft":
@@ -258,8 +296,16 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             "median_hours_to_first_staff_text": w["median_hours_to_first_staff_text"],
         },
         "leads": leads,
-        # The approval queue: every draft waiting for the user, oldest send time first. Piece 3b adds the actions.
+        # The approval queue: every draft, oldest send time first. One with `awaiting_rewrite` is not
+        # waiting for the user any more: it waits for a rewrite.
         "queue": queue,
+        # The shop's memory file (core/memory.py), newest first: the user's edits, rejection reasons and
+        # comments. No customer data in it.
+        "memory": {
+            "file": f"shops/{shop.slug}/memory/{MEMORY_FILE}",
+            "entries": [{**e, "step_label": (content.step(e["step"]).label if content and content.step(e["step"]) else e["step"])}
+                        for e in reversed(memory or [])],
+        },
         "playbook": [{"id": s.id, "label": s.label, "channel": s.channel, "after": s.after, "wait_minutes": s.wait_minutes}
                      for s in (content.steps if content else ())],
         "guardrails": {
@@ -272,6 +318,7 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             "origin": "simulated",
             "plan_by_status": _count(l["plan"]["status"] for l in leads if l["plan"]),
             "messages_by_status": statuses,
+            "approval": _count(l["plan"]["message"]["state"] for l in leads if l["plan"] and l["plan"]["message"]),
             "state_changes": _count(l["shown_state"] for l in sim_changed),
         },
     }
@@ -295,13 +342,13 @@ def write_state(shop: Shop, rebuild_leads=True) -> dict:
         from core import leads
         leads.monitor(shop, quiet=True)
     monitor = json.loads(leads_path(shop).read_text())
-    from core import content as shop_content, ledger, planner
+    from core import content as shop_content, ledger, memory, planner
     content = shop_content.load(shop)
     led = ledger.open_ledger(shop, monitor["as_of_utc"])
     con = sqlite3.connect(f"file:{shop.snapshot_path}?mode=ro", uri=True)
     try:
         plan = planner.evaluate(monitor, led, content, ZoneInfo(shop.timezone))
-        state = build_state(shop, monitor, con, plan=plan, content=content)
+        state = build_state(shop, monitor, con, plan=plan, content=content, actions=led.actions(), memory=memory.load(shop))
     finally:
         con.close()
         led.close()

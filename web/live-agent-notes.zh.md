@@ -83,8 +83,27 @@
 
 数量始终是真实的：顶部的数字和 Dashboard 用的是 `task.by_state` 和 `task.closed_by_state`。被模拟或手打的事件关闭的线索会移到 Done 标签下，标签上带着来源，数字不变。
 
-仍是演示自己的内容：任务的流程图、步骤、文案和设置。`state.json` → `playbook` 里有真实的步骤，留给替换它们的那一块用。Dashboard 上的 "Needs you" 仍是空的：第 3b 块会把草稿放进去。
+仍是演示自己的内容：任务的流程图、步骤、文案和设置。`state.json` → `playbook` 里有真实的步骤，留给替换它们的那一块用。Dashboard 上的 "Needs you" 原先是空的，第 3b 块把草稿放了进去（见下一节）。
+
+## 第 3b 块（2026 年 12 月 22 日）：审批和 Memory
+
+页面现在会写入，只通过四个请求：`POST /api/messages/<id>/approve`、`/edit`、`/reject`、`/comment`（`core/serve.py`、`core/approval.py`；见 `../docs/handover/piece-3b-handover.md`）。在 `index.html` 里搜 `piece 3b`（10 行有标记）和下面的名字。CSS 类名以 `la-`（操作）和 `lm-`（Memory）开头，在 `<style>` 块的末尾。
+
+| 内容 | 做法 |
+|---|---|
+| 四个操作 | `liveActHtml(m)` 把它们画在等待中的草稿下面：Approve、Edit、Ask for a rewrite、Reject。抽屉（`livePlanHtml`）和 "Needs you"（`liveNeeds`）都用它。消息不再是等待中的草稿时，它画出这条消息现在的情况（`m.state_label`，以及用户写的备注） |
+| 打开的表单 | `LIVE.act = { id, mode, text0, value, busy, error }`。`liveActOpen` 打开它，`input` 监听把输入的内容存在 `value` 里而不重画，`liveActSync` 在重画后把内容放回去，所以轮询不会丢掉正在输入的字 |
+| 发送 | `liveActSend(id, mode)` 发送 JSON，然后立刻调用 `liveFetch()`，所以列表、抽屉和 "Needs you" 不用等下一次轮询就会变。`livePoll` 现在是 `liveFetch` 加定时器 |
+| 被拒绝时 | 输入有问题时，错误留在表单里（`LIVE.act.error`）。消息本身变了（已经处理过，或被护栏撤回）时，表单关闭，`LIVE.flash = { who, text }` 把原因显示在那条线索上：在它的抽屉里、在它的 "Needs you" 行里，行已经不在时显示在 "Needs you" 顶部 |
+| 消息的状态 | `state.json` 里的 `m.state`：`draft`、`rewrite`（等待重写的草稿）、`approved`、`rejected`、`withdrawn`。`liveMsgWord(m)` 是列表 Next 一栏用的短词。`m.blocked` 列出现在拦住这条等待草稿的护栏：这样的草稿只显示原因，没有按钮 |
+| Dashboard 的 "Needs you" | 线索任务开着时，`liveNeeds()` 取代 `renderNeeds()`：先显示前四条等待的草稿，其余的以及不归用户批准的草稿（等待重写的、被拦住的）在 "Show all" 后面。`liveWaits(q)` 判断属于哪一类。点线索的名字打开它的抽屉（`data-lawho`）。演示的 `NEEDS` 条目不会显示 |
+| Memory 页 | `liveMemory(el)` 取代演示的 Memory 内容：`state.json` → `memory` 里的条目，按评论、拒绝原因和编辑分组。只读；演示的 "Teach" 输入框不显示 |
+| Dashboard 卡片 | 最后一行数出等用户批准的草稿和已批准的草稿（"approved, not delivered"） |
+
+已批准的消息显示为 "Approved · not delivered"：第 7a 块之前没有顾客模拟器，而且任何时候都不会真的发送。
+
+仍是演示自己的内容：Ask 聊天、任务的流程图、步骤、文案和设置，Dashboard 上的 "Passed on to you"。
 
 ## 预览
 
-在 `growth-agent-runtime/` 下运行 `python -m runtime serve`，然后打开 `http://127.0.0.1:8775/`。在 Claude Code 里：`../../.claude/launch.json` 的 `growth-agent-web` 运行的是同一条命令。
+在 `growth-agent-runtime/` 下运行 `python -m runtime serve`，然后打开 `http://127.0.0.1:8775/`。改代码之前启动的 `serve` 仍在跑旧代码（页面是从磁盘读的，服务器不是）：要重启它。在 Claude Code 里：`../../.claude/launch.json` 的 `growth-agent-web` 运行的是同一条命令。

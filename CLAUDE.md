@@ -56,8 +56,10 @@ core/         code
   leads.py      lead definitions, states, funnel (reads the snapshot only)
   content.py    loads the shop's playbook, rules and templates
   guardrails.py every guardrail
-  ledger.py     state.sqlite: timed messages, events, suppression list
+  ledger.py     state.sqlite: timed messages, the user's actions on them, events, suppression list
   planner.py    `plan`: which lead is due which step
+  approval.py   approve, edit, reject, comment on a waiting draft; runs the guardrails again
+  memory.py     shops/<shop>/memory/feedback.jsonl: the user's edits, reasons and comments, scrubbed
   state.py      builds state.json, what the page reads
   serve.py      the local server
 tests/        unit tests; the Redshift runner is stubbed

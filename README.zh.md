@@ -21,7 +21,7 @@
 
 它从外面用到的只有 `../tools/rsq.sh`，即只读的 Redshift 脚本，而且只有 `snapshot` 需要它。
 
-## 现在有什么（方案中的第 1、2a、2b、3a 块）
+## 现在有什么（方案中的第 1、2a、2b、3a、3b 块）
 
 | 部分 | 作用 |
 |---|---|
@@ -34,9 +34,11 @@
 | 护栏（3a） | `core/guardrails.py`：同意、退订、跳过、每步只发一条、发送时段。只在代码里：规则文件和模型都关不掉 |
 | 账本（3a） | `data/liberty-dog-spa/state.sqlite`：审批队列、退订和其他线索事件、护栏拦下了什么。每一行都标着 `real`、`simulated` 或 `typed` |
 | `plan`（3a） | 算出每个线索的下一步，跑护栏，给每个到期的线索排一条草稿。打印排了什么、每条护栏拦了什么，只给数量。**草稿只是本地文件里的一行：不发送任何东西** |
-| `serve` | 页面的本地服务器，只在 127.0.0.1 上。它重建 `leads.json`，跑一次 `plan`，写出 `data/liberty-dog-spa/state.json`，然后提供 `web/` 和页面数据。只响应读取请求，不发送任何东西 |
+| 审批（3b） | 在页面里，等待中的草稿可以批准、编辑后批准、写明原因拒绝，或者留一条评论要求重写。每个操作在账本里是一行（谁、什么时候、备注、改前和改后的文字）。批准之前护栏会再跑一遍。**批准后的消息不会送到任何地方**：它以 `approved` 状态留在账本里，直到顾客模拟器做出来 |
+| 记忆（3b） | `shops/liberty-dog-spa/memory/feedback.jsonl`：用户的编辑、拒绝原因和评论，一行一条，名字换成占位符，不含电话和邮箱。模型从第 5 块开始读它；Memory 页显示它 |
+| `serve` | 页面的本地服务器，只在 127.0.0.1 上。它重建 `leads.json`，跑一次 `plan`，写出 `data/liberty-dog-spa/state.json`，然后提供 `web/` 和页面数据。它接受的写入请求只有四个审批操作，而且只接受它自己的页面发来的。不发送任何东西 |
 | 页面 | `web/index.html`：本地页面，复制自 Nick 的 demo `01-main`。只在本地，永不发布。它显示 agent 跟进的真实线索、它们的状态和数量，以及数据的日期。改了什么见 `web/live-agent-notes.md` |
-| 测试 | 84 个测试：只允许 SELECT、公司范围、线索定义、页面数据（`state.json`）、本地服务器、每一条护栏（放行和拦截两个方向）、账本和 plan |
+| 测试 | 110 个测试：只允许 SELECT、公司范围、线索定义、页面数据（`state.json`）、本地服务器、每一条护栏（放行和拦截两个方向）、账本、plan，以及每个审批操作和接口，连同它们的拒绝情况 |
 
 这几块都不调用任何模型。没有任何东西会自动从 Redshift 拉数据：想看更新的数据，就再手动运行一次 `snapshot`。
 
@@ -73,11 +75,25 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # 只需第
 | 线索列表和抽屉里的 "Planned"：下一步，以及到期时的草稿，标着 "Draft · simulated · not sent" | 账本（`plan`） |
 | 被护栏拦住的线索显示 "No message" 和原因（没有短信许可、已退订） | 护栏 |
 | Done 标签和 "Opted out" 数字：没有预约就关闭的线索 | 真实的 STOP 回复来自真实数据；其他情况标 "simulated" 或 "typed" |
+| Dashboard 的 "Needs you"：等你批准的草稿，每条有 Approve、Edit、Ask for a rewrite 和 Reject 四个按钮。线索抽屉里草稿下面也是这四个按钮 | 账本 |
+| Memory：你的编辑、拒绝原因和评论 | 店铺的记忆文件 |
+
+批准草稿：
+
+| 按钮 | 会发生什么 |
+|---|---|
+| Approve | 草稿变成 "Approved · not delivered"。不发送任何东西 |
+| Edit | 改文字，然后点 "Save and approve"。原来的文字会保留，并显示为 "Before your edit" |
+| Ask for a rewrite | 写下要改什么。这条草稿随后等待重写，重写要用模型（第 5 块）；在那之前不能对它做别的操作 |
+| Reject | 写明原因。这条线索的这一步被放弃，`plan` 不会再把它排进队列 |
+
+每条草稿只能操作一次：第二次会被拒绝。如果你批准时护栏已经拦住这条线索（比如它退订了），批准会被拒绝，草稿被撤回，页面会说明原因。
 
 - 页面显示主人的名字（不含姓）、宠物的名字和品种，以及消息正文。它从不显示姓、电话或邮箱；消息里的电话号码和邮箱地址会被替换成 `[phone]` 和 `[email]`。
 - 页面每 3 秒向服务器问一次有没有变化，所以新的 `state.json` 不用刷新就会出现。想看到更新的店铺数据，要先手动再跑一次 `snapshot`，再重启 `serve`。
-- 线索、他们的消息和所有数量都标着 `real`。agent 的草稿标着 `simulated`，不计入真实数量。没有发送过任何东西。批准、编辑和拒绝草稿在第 3b 块做。
-- 仍是 demo 自己的内容：Memory、Ask 聊天、任务的步骤和 Settings，以及 Dashboard 上的 “Passed on to you”。
+- 线索、他们的消息和所有数量都标着 `real`。agent 的草稿标着 `simulated`，不计入真实数量。没有发送过任何东西，批准过的草稿也一样。
+- 仍是 demo 自己的内容：Ask 聊天、任务的步骤和 Settings，以及 Dashboard 上的 “Passed on to you”。
+- 改代码之前启动的 `serve` 会继续跑旧代码：先停掉，再重新启动。
 
 ## 本地数据是真实数据
 
