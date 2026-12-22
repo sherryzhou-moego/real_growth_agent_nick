@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<!-- 只给用户看。AI 会话不得阅读、搜索这份文件，也不得把它当作上下文。以代码、docs/plan.md 和 docs/handover/ 为准。
+     For the user only. AI sessions must not read, search or use this file as context. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>功能清单：七个环节，今天做到哪了</title>
+<style>
+  :root { --ink:#1d2330; --sub:#5b6474; --line:#e4e7ec; --bg:#f6f7f9; --card:#fff;
+          --ok:#12805c; --okbg:#e3f5ee; --part:#a15c00; --partbg:#fdf0d9; --no:#6b7280; --nobg:#eceef2; --accent:#f96b18; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.6 -apple-system,"PingFang SC","Helvetica Neue",sans-serif; }
+  .wrap { max-width:980px; margin:0 auto; padding:32px 20px 80px; }
+  h1 { font-size:28px; margin:0 0 6px; }
+  .lead { color:var(--sub); margin:0 0 20px; }
+  .facts { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-bottom:20px; }
+  .fact { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:10px; padding:12px 14px; font-size:14px; }
+  .fact b { display:block; font-size:15px; margin-bottom:2px; }
+  .bar { position:sticky; top:0; z-index:5; background:var(--bg); padding:10px 0; display:flex; gap:8px; flex-wrap:wrap; align-items:center; border-bottom:1px solid var(--line); margin-bottom:18px; }
+  .chip { border:1px solid var(--line); background:var(--card); border-radius:999px; padding:6px 14px; font-size:14px; cursor:pointer; color:var(--ink); }
+  .chip b { margin-left:6px; }
+  .chip.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:14.5px; margin-bottom:12px; }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { background:#fafbfc; color:var(--sub); font-weight:600; font-size:13px; }
+  tr:last-child td { border-bottom:0; }
+  .over td:first-child { white-space:nowrap; font-weight:600; }
+  .over a { color:var(--ink); text-decoration:none; } .over a:hover { color:var(--accent); }
+  .over td:last-child { width:230px; }
+  .meter { display:flex; height:6px; border-radius:3px; overflow:hidden; background:var(--nobg); margin-bottom:4px; }
+  .meter i { display:block; } .meter .ok { background:var(--ok); } .meter .part { background:#e0a030; }
+  .over small { color:var(--sub); font-size:12.5px; }
+  section { margin:30px 0; scroll-margin-top:70px; }
+  h2 { font-size:20px; margin:0 0 8px; }
+  h2 span { color:var(--accent); margin-right:8px; }
+  .ideal { background:#fff7f0; border:1px solid #fbd9c2; border-radius:10px; padding:10px 14px; margin:0 0 6px; font-size:15px; }
+  .ideal b { color:var(--accent); margin-right:8px; }
+  .verdict { color:var(--sub); font-size:14.5px; margin:0 0 12px; padding-left:2px; }
+  .item { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 16px; margin-bottom:8px; display:grid; grid-template-columns:1fr auto; gap:4px 16px; align-items:start; }
+  .item h3 { font-size:16px; margin:0; font-weight:600; }
+  .item p { grid-column:1; margin:0; color:var(--sub); font-size:14.5px; }
+  .item p.warn { color:#9a3412; }
+  .pill { grid-column:2; grid-row:1; font-size:13px; font-weight:600; border-radius:999px; padding:2px 12px; white-space:nowrap; }
+  .pill.ok { color:var(--ok); background:var(--okbg); } .pill.part { color:var(--part); background:var(--partbg); } .pill.no { color:var(--no); background:var(--nobg); }
+  code { background:#eef0f3; border-radius:4px; padding:1px 6px; font-size:13px; }
+  .foot { color:var(--sub); font-size:13px; margin-top:40px; }
+  @media (max-width:720px) { .facts { grid-template-columns:1fr; } .over td:last-child { width:auto; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>七个环节，今天做到哪了</h1>
+  <p class="lead">自建 Growth Agent · 新线索跟进 · 写于 2026-12-22 · 每个环节先写理想情况，再写今天实际有什么</p>
+
+  <div class="facts">
+    <div class="fact"><b>什么都不会真的发出去</b>消息、已批准的消息、电话，都只是这台 Mac 上的记录。这是测试版的设计。</div>
+    <div class="fact"><b>文案目前是固定示例</b>Agent 还不会自己写消息，也不会对话。</div>
+    <div class="fact"><b>数字来自 12 月 22 日的数据副本</b>不是实时数据。“线索”指 7 月 17 日以来的新客户记录。</div>
+  </div>
+
+  <table class="over" id="over"></table>
+  <div class="bar" id="bar"></div>
+  <div id="stages"></div>
+
+  <section>
+    <h2>目前的跟进方案（“定方案”环节用的）</h2>
+    <p class="verdict">取自 Nick demo，店铺还没确认。</p>
+    <table>
+      <tr><th>步骤</th><th>渠道</th><th>联系谁</th><th>什么时间</th></tr>
+      <tr><td>首次电话</td><td>电话</td><td>没人联系过的线索</td><td>线索进来后 5 分钟</td></tr>
+      <tr><td>电话没接后的短信</td><td>短信</td><td>没接首次电话的线索</td><td>电话之后马上</td></tr>
+      <tr><td>第 7 天短信</td><td>短信</td><td>联系过但一直没回复</td><td>首次联系后 7 天</td></tr>
+      <tr><td>第 30 天邮件</td><td>邮件</td><td>联系过但一直没回复</td><td>首次联系后 30 天</td></tr>
+      <tr><td>提醒</td><td>短信</td><td>回复过然后没动静</td><td>最后一条消息后 2 天</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>页面上看着像真的、其实是 demo 示例的地方</h2>
+    <table>
+      <tr><th>页面上</th><th>实际情况</th></tr>
+      <tr><td>任务名旁边的 “Running” 标签</td><td>什么都没在发</td></tr>
+      <tr><td>任务的流程图、步骤、文案和 Settings</td><td>demo 的示例内容，不是上面的真实方案</td></tr>
+      <tr><td>“Booked by the agent: 0”</td><td>写死的 0</td></tr>
+      <tr><td>Dashboard 上的 “Passed on to you”</td><td>demo 的示例内容</td></tr>
+      <tr><td>Ask 聊天</td><td>demo 的示例内容</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>接下来要建的，补的是哪个环节</h2>
+    <table>
+      <tr><th>要建的</th><th>补哪个环节</th><th>进度</th></tr>
+      <tr><td>空档和预约</td><td>接话和成交（约上）</td><td>正在做</td></tr>
+      <tr><td>Agent 自己写消息、按评论重写、用上记忆</td><td>定方案（说什么）、学习（下次照做）</td><td>正在做</td></tr>
+      <tr><td>线索标签</td><td>识别机会</td><td>未开始</td></tr>
+      <tr><td>对话：模拟客户回复，agent 回答、报价、预约、转人工</td><td>执行、接话和成交</td><td>未开始</td></tr>
+      <tr><td>页面上的对话，可扮演客户输入</td><td>接话和成交</td><td>未开始</td></tr>
+      <tr><td>向 agent 提问</td><td>汇报</td><td>未开始</td></tr>
+      <tr><td>复盘和报告</td><td>汇报、学习</td><td>待定</td></tr>
+      <tr><td>问卷和访谈；在页面上确认或修改方案</td><td>了解这家店、定方案</td><td>不在目前的计划里</td></tr>
+    </table>
+  </section>
+
+  <p class="foot">只给用户看。AI 会话不得阅读、搜索这份文件，也不得把它当作上下文；以代码、docs/plan.md 和 docs/handover/ 为准。本页没有任何客户数据，只有数量。</p>
+</div>
+
+<script>
+// 每条：[标题, 说明, 状态, 注意]。状态：ok = 能用, part = 部分, no = 还不能。
+const STAGES = [
+  { t:'了解这家店', ideal:'读店里的数据；用问卷和访谈收集目标、偏好、规矩',
+    verdict:'读数据做到了，但要手动复制。目标、偏好、规矩没有收集过，现在用的是默认值。', items:[
+    ['读店里的数据','手动把一家店的数据复制到这台 Mac：客户、宠物、预约、线索、员工排班、短信、通话、订单、支付，共 29 张表，约 25 分钟。只能读，改不了店里任何东西。','ok'],
+    ['检查数据是否读全','一份报告把副本和预期数量对比，标出没有已知原因的差异。复制失败时之前的数据完好，可以接着来。','ok'],
+    ['标明数据有多新','页面每一屏都显示数据的日期和时间。','ok'],
+    ['自动或实时读数据','没有。要更新只能手动重新复制，再重启页面。','no'],
+    ['店铺的规矩','以文件形式存着：允许联系的时段（9:00 到 19:00）、退订提示语、哪些问题要转人工、美容师能不能被点名。','part','这些都是默认值，店铺没有确认过。地址只有城市和邮编，预约链接是空的。'],
+    ['服务和价格','价目表已整理成文件（12 项服务、16 项附加项，按体重分档）。','part','还没被对话用上，因为 agent 还不会报价。'],
+    ['用问卷和访谈收集目标、偏好','没有。这个测试版里没有问卷，也没有访谈。','no'],
+    ['知道线索想要什么服务','店铺数据里没有这个信息。','no'] ]},
+  { t:'识别机会', ideal:'找出没约上的新线索，说明现状和原因',
+    verdict:'“找出来”和“说明现状”做到了。“说明原因”基本没有。', items:[
+    ['算出没约上的新线索','7 月 17 日以来 581 个线索，346 个约上（60%），235 个没约上。预约后来取消了也算约上。','ok'],
+    ['说明现状：卡在哪','没约上的分三组：没人联系过、联系了没回复、回复了但没约。店员手写的短信才算“联系过”，MoeGo 自动短信不算。','ok'],
+    ['圈出值得跟进的','今天 45 个。要同时满足：还没约上；来自在线预约或登记表；最近 30 天内进来；还不是客户；没有同手机号的人已有预约。','ok'],
+    ['说明为什么不跟进其他人','只有数量，不能逐个查。今天排除 187 个：182 个超过 30 天，14 个和已有客户同手机号，3 个来自电话或短信。','part'],
+    ['每个线索的现状','七种状态：未联系；联系了没回复；回复了没约；已约上；不感兴趣；已退订；已转人工。','part','“不感兴趣”和“已转人工”现在不会出现，因为 agent 还不会对话。'],
+    ['每个线索的详情和往来记录','宠物和品种、何时怎么进来的、在预约哪一步离开的、你的团队发过几条短信、每条往来消息。只显示名，从不显示姓、手机号、邮箱。','ok'],
+    ['谁能联系、谁不能','今天 45 个里 24 个可以发短信，21 个没有许可。','ok'],
+    ['按周、按来源看','页面上没有，只能用命令打印成报告。','part'],
+    ['说明原因：为什么没约上','只知道线索在在线预约的哪一步离开、团队多久才回第一条短信。没有对原因的分析或结论。','no'],
+    ['给线索打标签（在意价格、回复慢等）','','no'] ]},
+  { t:'定方案', ideal:'给出跟进方案：联系谁、几步、什么渠道、什么时间、说什么',
+    verdict:'联系谁、几步、渠道、时间都有了，但是一套没经店铺确认的默认方案。“说什么”还是固定示例文字。', items:[
+    ['联系谁','上一环节圈出的线索，再去掉没有许可的和已退订的。','ok'],
+    ['几步、什么渠道、什么时间','五步：首次电话、电话没接后的短信、第 7 天短信、第 30 天邮件、回复后沉默 2 天的提醒。详见页面下方的表。','part','整套方案取自 Nick demo，店铺没有确认过。'],
+    ['给每个线索算出下一步','取这个线索还没走过、且符合它当前状态的第一个步骤。今天 16 个到期，8 个第 7 天短信还没到期。','ok'],
+    ['不重复团队已做过的事','你的团队发过短信的线索，跳过首次电话，直接到第 7 天短信。','ok'],
+    ['只排在允许的时段','店铺时间 9:00 到 19:00。夜里到期的挪到第二天 9:00。最宽不能超过 8:00 到 21:00。','ok'],
+    ['知道什么时候停','约上、退订、转人工、不感兴趣，或步骤走完，就结束。','ok'],
+    ['说什么','每步一段固定示例文字，只填上名字、宠物名、店名。没有服务、价格、空档、美容师名字。','no','Agent 自己写文案正在做。'],
+    ['把方案拿给店主看、让他确认或修改','没有。页面上显示的步骤和设置是 demo 的示例，不是真实方案；真实方案只能在文件里改。','no'] ]},
+  { t:'执行', ideal:'按方案发起，交给 AI Receptionist 用短信和电话沟通',
+    verdict:'做到“准备好消息、等你批准”为止。批准之后没有下一步：没有 AI Receptionist，也没有任何发送。', items:[
+    ['步骤到期时准备好消息','每个线索一条，进 “Needs you” 列表。今天 16 条在等：5 个首次电话、8 条第 7 天短信、3 条提醒。','ok'],
+    ['每条消息先等你批准','四个操作：批准；编辑后批准（最多 1,000 字符）；要求重写；拒绝并写原因。每条只能操作一次。','ok'],
+    ['要求重写','你写下要改什么。','part','目前不会有新版本回来，这条消息会一直卡着。'],
+    ['拒绝','你给一个原因，这条消息作废。','ok','之后 agent 会完全停止跟进这个线索，不只是跳过这一步。'],
+    ['没有许可就不发','没有营销短信许可：不打电话也不发短信。发邮件需要邮件许可和邮箱地址。今天拦住 19 个线索。','ok'],
+    ['不打扰已有客户，同一步不发两次','已约上的、已是客户的、和有预约的客户同手机号的都不联系。每个线索每一步最多一条。','ok'],
+    ['批准时再检查一次','如果线索在这期间退订了或约上了，批准被拒绝，消息撤回，页面告诉你原因。','ok'],
+    ['交给 AI Receptionist 发短信、打电话','没有。批准的消息一直是“已批准，未送达”。这个测试版按设计永远不联系真人，连模拟送达也还没建。','no'],
+    ['发出后把线索推进到下一步','没有送达，所以线索停在原地。“电话没接后的短信”因此永远不会出现。','no'] ]},
+  { t:'接话和成交', ideal:'AI Receptionist 接回复、报价、约上；接不住的转店员并带上对话',
+    verdict:'这个环节基本还没有。只有两样准备工作：认得出退订，备好了价目表和转人工的规则。', items:[
+    ['认出客户说“别再联系我”','回复 STOP、UNSUBSCRIBE、CANCEL、END、QUIT、“stop texting me” 这类的线索，永远不再联系。今天 2 个。','part','用别的说法的（比如“别再联系我了”）还认不出来。'],
+    ['接回复、来回对话','没有。Agent 不会回复客户。','no'],
+    ['报价','没有。价目表和“先问体重和服务、再报价”的规则已写好，但没被用上。','no'],
+    ['约上','没有。“Booked by the agent” 是写死的 0。空档和预约正在做。','no'],
+    ['接不住的转店员并带上对话','没有。规则已写好（投诉或要求找人立即转；8 轮后转；九类问题转），但没有对话可转。','no'],
+    ['自己扮演客户来测试','','no'] ]},
+  { t:'汇报', ideal:'报告进流程、回复、约上的人数，以及哪些事需要他决定',
+    verdict:'能报店里的真实数字和等你批准的消息。报不了 agent 自己带来的结果，因为它还没有结果；也没有报告。', items:[
+    ['报告店里的真实人数','Dashboard：新线索、约上、没约上、各状态人数、agent 在跟进多少。','ok'],
+    ['报告哪些事需要你决定','“Needs you” 列出等你批准的消息，Dashboard 标签上有数量。','part','只有“待批准的消息”这一类。转人工、需要店主拿主意的问题还没有。'],
+    ['报告每个线索接下来做什么','列表的 “Next” 一列：下一步和日期，或不发消息的原因。','ok'],
+    ['真实数字和测试结果分开','页面上的数字只算真实数据。测试产生的东西都标着“模拟”或“输入”。','ok'],
+    ['报告 agent 带来的回复和约上人数','没有。什么都没送达，所以没有可报的结果。','no'],
+    ['周报或总结','','no'],
+    ['向 agent 提问','页面上的 Ask 聊天还是 demo 的示例内容。','no'] ]},
+  { t:'学习', ideal:'把 Nick 的每次修改和纠正记下来，下次照做',
+    verdict:'“记下来”做到了。“下次照做”还没有。', items:[
+    ['把每次修改和纠正记下来','编辑（改前改后）、拒绝原因、重写评论，自动保存。单纯批准不保存。','ok'],
+    ['回看记了什么','Memory 页，分三组显示。','ok'],
+    ['记的时候去掉客户信息','名字换成占位符，手机号和邮箱被隐藏。','part','你在评论里打的其他人的名字抓不到。'],
+    ['保留完整的操作记录','每次操作都记下：做了什么、何时、备注、改前改后的文字。','part','没有页面可以翻看。重新复制店铺数据后，之前的批准不会带过来。'],
+    ['下次照做','没有。消息是固定示例文字，写的时候不读这些记录。正在做。','no'],
+    ['新增、修改、删除一条记忆','Memory 页只能看。','no'],
+    ['Agent 主动提出改规则的建议','','no'] ]}
+];
+const LABEL = { ok:'能用', part:'部分', no:'还不能' };
+const esc = s => s.replace(/[&<>]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;' }[c]));
+let filter = 'all';
+const all = STAGES.flatMap(g => g.items);
+const count = s => all.filter(i => i[2] === s).length;
+
+function draw() {
+  document.getElementById('over').innerHTML = '<tr><th>环节</th><th>理想情况</th><th>今天做到多少</th></tr>' + STAGES.map((g,i) => {
+    const n = s => g.items.filter(x => x[2]===s).length, tot = g.items.length;
+    return `<tr><td><a href="#s${i+1}">${i+1}. ${esc(g.t)}</a></td><td>${esc(g.ideal)}</td>
+      <td><div class="meter"><i class="ok" style="width:${n('ok')/tot*100}%"></i><i class="part" style="width:${n('part')/tot*100}%"></i></div>
+      <small>${n('ok')} 能用 · ${n('part')} 部分 · ${n('no')} 还不能</small></td></tr>`;
+  }).join('');
+  document.getElementById('bar').innerHTML = [['all','全部',all.length],['ok','能用',count('ok')],['part','部分',count('part')],['no','还不能',count('no')]]
+    .map(([id,l,n]) => `<button class="chip ${filter===id?'on':''}" data-f="${id}" type="button">${l}<b>${n}</b></button>`).join('');
+  document.getElementById('stages').innerHTML = STAGES.map((g,i) => {
+    const rows = g.items.filter(x => filter==='all' || x[2]===filter);
+    if (!rows.length) return '';
+    return `<section id="s${i+1}"><h2><span>${i+1}</span>${esc(g.t)}</h2>
+      <p class="ideal"><b>理想情况</b>${esc(g.ideal)}</p><p class="verdict">今天：${esc(g.verdict)}</p>
+      ${rows.map(([t,d,s,w]) => `<div class="item"><h3>${esc(t)}</h3><span class="pill ${s}">${LABEL[s]}</span>${d?`<p>${esc(d)}</p>`:''}${w?`<p class="warn">注意：${esc(w)}</p>`:''}</div>`).join('')}</section>`;
+  }).join('');
+}
+document.getElementById('bar').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (b) { filter = b.dataset.f; draw(); } });
+draw();
+</script>
+</body>
+</html>
