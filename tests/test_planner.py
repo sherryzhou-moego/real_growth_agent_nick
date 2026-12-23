@@ -154,12 +154,66 @@ class NextStep(unittest.TestCase):
         self.assertEqual((d["status"], d["step"], d["channel"]), ("due", "first_call", "call"))
         self.assertEqual(d["send_at"], at("2026-12-22 11:42") + 56)      # the as-of time, inside the hours
 
-    def test_a_real_text_from_the_shop_counts_as_the_first_contact(self):
-        early = decide(lead(1, "contacted_no_reply", first_staff_text_at=at("2026-12-20 10:00")))[1]
-        self.assertEqual((early["status"], early["step"]), ("scheduled", "day_7_text"))
-        self.assertEqual(early["due_at"], at("2026-12-27 10:00"))
-        late = decide(lead(1, "contacted_no_reply", created="2026-12-01 10:00", first_staff_text_at=at("2026-12-02 10:00")))[1]
-        self.assertEqual((late["status"], late["step"]), ("due", "day_7_text"))
+    def test_a_lead_the_shop_texted_before_starts_at_the_first_step_whatever_its_age(self):
+        for created, texted in (("2026-12-10 10:00", "2026-12-10 11:00"), ("2026-10-01 10:00", "2026-10-02 10:00")):
+            d = decide(lead(1, "contacted_no_reply", created=created, first_staff_text_at=at(texted), last_shop_contact_at=at(texted)))[1]
+            self.assertEqual((d["status"], d["step"], d["waits_for_shop_contact"]), ("due", "first_call", False))
+
+    def test_later_steps_count_from_the_agents_own_step_not_from_the_shops_old_text(self):
+        led = ledger.Ledger()
+        the_lead = lead(1, "contacted_no_reply", created="2026-10-01 10:00", first_staff_text_at=at("2026-10-02 10:00"),
+                        last_shop_contact_at=at("2026-10-02 10:00"))
+        for step, channel in (("first_call", "call"), ("text_after_call", "text")):
+            mid = led.add_message(1, step, channel, "hi", send_at=at("2026-12-22 11:45"))
+            led.set_status(mid, "delivered", outcome="no_answer" if step == "first_call" else None)
+        d = decide(the_lead, led=led)[1]
+        self.assertEqual((d["status"], d["step"], d["due_at"]), ("scheduled", "day_7_text", at("2026-12-29 11:45")))
+
+    def test_steps_only_move_forward(self):
+        led = ledger.Ledger()
+        mid = led.add_message(1, "day_7_text", "text", "hi", send_at=at("2026-12-22 11:45"))      # approved under the earlier rule
+        led.set_status(mid, "delivered")
+        d = decide(lead(1, "contacted_no_reply", created="2026-12-01 10:00"), led=led)[1]
+        self.assertEqual((d["status"], d["step"], d["due_at"]), ("scheduled", "day_30_email", at("2027-01-21 11:45")))
+
+    def test_a_lead_the_shop_contacted_in_the_last_three_days_waits(self):
+        recent = lead(1, "contacted_no_reply", created="2026-12-01 10:00", last_shop_contact_at=at("2026-12-21 10:00"))
+        d = decide(recent)[1]
+        self.assertEqual((d["status"], d["step"], d["due_at"], d["waits_for_shop_contact"]),
+                         ("scheduled", "first_call", at("2026-12-24 10:00"), True))
+        self.assertEqual(planner.summarize({"leads": {1: d}})["waiting_for_shop_contact"], 1)
+        led = ledger.Ledger()
+        led.set_clock(1, at("2026-12-24 10:01"))                       # three days have passed on this lead's clock
+        d = decide(recent, led=led)[1]
+        self.assertEqual((d["status"], d["step"], d["waits_for_shop_contact"]), ("due", "first_call", False))
+        nudge = decide(lead(2, "replied_not_booked", last_inbound_at=at("2026-12-10 09:00"), last_shop_contact_at=at("2026-12-21 10:00")))[2]
+        self.assertEqual((nudge["status"], nudge["step"], nudge["due_at"]), ("scheduled", "quiet_nudge", at("2026-12-24 10:00")))
+
+    def test_the_wait_is_the_shops_rule_and_zero_switches_it_off(self):
+        playbook, rules, templates = files()
+        rules["lead_follow_up"] = {"window_days": 30, "wait_after_shop_contact_days": 0}
+        off = content.parse(playbook, rules, templates)
+        self.assertEqual(off.follow_up, {"window_days": 30, "wait_after_shop_contact_days": 0})
+        recent = lead(1, "contacted_no_reply", last_shop_contact_at=at("2026-12-22 10:00"))
+        self.assertEqual(planner.evaluate(monitor(recent), ledger.Ledger(), off, TZ)["leads"][1]["status"], "due")
+        self.assertEqual(CONTENT.follow_up, {"window_days": 90, "wait_after_shop_contact_days": 3})
+        for bad in ({"window_days": 0}, {"window_days": 400}, {"wait_after_shop_contact_days": -1}, {"wait_after_shop_contact_days": "3"}):
+            rules["lead_follow_up"] = bad
+            with self.assertRaises(ValueError):
+                content.parse(playbook, rules, templates)
+
+    def test_a_waiting_message_is_withdrawn_when_the_shop_contacted_the_lead_since_and_queued_again_later(self):
+        led = ledger.Ledger()
+        planner.apply(led, planner.evaluate(monitor(lead(1)), led, CONTENT, TZ), CONTENT)
+        mid = led.messages()[0]["id"]
+        led.set_status(mid, "approved")
+        since = lead(1, last_shop_contact_at=at("2026-12-22 09:00"))
+        plan = planner.evaluate(monitor(since), led, CONTENT, TZ)
+        self.assertEqual([b.reason for b in plan["leads"][1]["blocks"]], ["shop_contact_wait"])
+        self.assertEqual(planner.apply(led, plan, CONTENT)["withdrawn"], 1)
+        self.assertEqual(led.message(mid)["reason"], "guardrail:shop_contact_wait")
+        d = planner.evaluate(monitor(since), led, CONTENT, TZ)["leads"][1]
+        self.assertEqual((d["status"], d["step"], d["waits_for_shop_contact"]), ("scheduled", "first_call", True))
 
     def test_replied_then_quiet_gets_one_nudge_after_two_days(self):
         quiet = decide(lead(1, "replied_not_booked", last_inbound_at=at("2026-12-19 09:00")))[1]
@@ -191,11 +245,11 @@ class NextStep(unittest.TestCase):
 
     def test_each_lead_has_its_own_clock(self):
         led = ledger.Ledger()
-        the_lead = lead(1, "contacted_no_reply", first_staff_text_at=at("2026-12-20 10:00"))
+        the_lead = lead(1, "replied_not_booked", last_inbound_at=at("2026-12-22 09:00"))
         self.assertEqual(decide(the_lead, led=led)[1]["status"], "scheduled")
         led.set_clock(1, at("2026-12-27 12:00"))
-        self.assertEqual(decide(the_lead, lead(2, "contacted_no_reply", first_staff_text_at=at("2026-12-20 10:00")), led=led)[1]["status"], "due")
-        self.assertEqual(decide(the_lead, lead(2, "contacted_no_reply", first_staff_text_at=at("2026-12-20 10:00")), led=led)[2]["status"], "scheduled")
+        self.assertEqual(decide(the_lead, lead(2, "replied_not_booked", last_inbound_at=at("2026-12-22 09:00")), led=led)[1]["status"], "due")
+        self.assertEqual(decide(the_lead, lead(2, "replied_not_booked", last_inbound_at=at("2026-12-22 09:00")), led=led)[2]["status"], "scheduled")
 
 
 class Blocked(unittest.TestCase):

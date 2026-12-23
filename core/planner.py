@@ -20,6 +20,13 @@ A decision's status:
   finished   no step of the playbook is left for this lead
 
 Time: each lead has its own clock (plan 1.4), the as-of time until code advances it.
+
+How a lead enters the playbook (the user's decision, 2026-12-22; defined at the top of core/leads.py):
+every worked lead starts at the first step, whatever its age and whether or not the shop wrote to it
+before, and later steps count from the agent's own earlier step. A lead the shop contacted in the last
+N days (rules.yaml: lead_follow_up.wait_after_shop_contact_days) gets nothing until N days have passed:
+its step is `scheduled` for that moment, and a message already waiting is blocked (`shop_contact_wait`).
+The agent's own simulated messages are not "the shop's contact": the playbook's waits time those.
 """
 from collections import Counter
 from datetime import datetime, timezone
@@ -40,25 +47,32 @@ def _epoch(text):
 def next_step(lead, state, history, content: Content):
     """(step, due_at) for the first playbook step this lead has not had, or (None, None)."""
     delivered = [m for m in history if m["status"] == "delivered"]
-    contacts = [m["send_at"] for m in delivered] + ([lead["first_staff_text_at"]] if lead.get("first_staff_text_at") else [])
     anchors = {
         "lead_created": lead.get("created_at"),
         "first_call_unanswered": min((m["send_at"] for m in delivered if m["channel"] == "call" and m["outcome"] == "no_answer"), default=None),
-        "first_contact": min(contacts, default=None),
+        "first_contact": min((m["send_at"] for m in delivered), default=None),      # the agent's own first message
         "last_customer_message": lead.get("last_inbound_at"),
     }
     # A step is used up by any message of its own, a rejected one included (a rewrite is queued on
     # purpose, not by this function), unless code rejected it for a guardrail.
     used = {m["step"] for m in history if not (m["status"] == "rejected" and (m["reason"] or "").startswith(GUARDRAIL_REJECT))}
-    for step in content.steps:
-        if step.id in used or state not in step.for_states:
+    # Steps only move forward: a lead that already had a later step (a day-7 text approved under the
+    # earlier rule, say) is not taken back to the first call.
+    reached = max((i for i, step in enumerate(content.steps) if step.id in used), default=-1)
+    for i, step in enumerate(content.steps):
+        if i <= reached or state not in step.for_states:
             continue
-        if step.first_contact and lead.get("first_staff_text_at"):
-            continue            # a text the shop really sent counts as the first contact done
         anchor = anchors[step.after]
         if anchor is not None:
             return step, int(anchor) + step.wait_minutes * 60
     return None, None
+
+
+def shop_contact_hold(lead, content: Content):
+    """When the wait after the shop's last real contact ends for this lead (epoch seconds), or None."""
+    days = (content.follow_up or {}).get("wait_after_shop_contact_days", leads.WAIT_AFTER_SHOP_CONTACT_DAYS)
+    last = lead.get("last_shop_contact_at") if lead else None
+    return int(last) + days * 86400 if last and days else None
 
 
 def evaluate(monitor: dict, led: ledger.Ledger, content: Content, tz) -> dict:
@@ -84,8 +98,13 @@ def evaluate(monitor: dict, led: ledger.Ledger, content: Content, tz) -> dict:
         now = led.clock(cid, as_of)
         d = {"customer_id": cid, "state": state, "real_state": real, "state_origin": origin, "now": now,
              "step": None, "channel": None, "due_at": None, "send_at": None, "blocks": [], "message": None,
-             "consent_tier": lead.get("consent_tier") if lead else None, "care": cared.get(cid)}
-        kind = lambda step_id: getattr(content.step(step_id), "kind", None)
+             "consent_tier": lead.get("consent_tier") if lead else None, "care": cared.get(cid),
+             "waits_for_shop_contact": False}
+        hold = shop_contact_hold(lead, content)
+        # The status and tag rules read a step's kind. A first step to a lead the shop already contacted is
+        # a nudge to them, so "no nudge" (unhappy, a no_nudge tag) holds it as it held the day-7 text before.
+        known = bool(lead and (lead.get("last_shop_contact_at") or lead.get("first_staff_text_at")))
+        kind = lambda step_id: (lambda k: "nudge" if k == "first_contact" and known else k)(getattr(content.step(step_id), "kind", None))
         check = lambda msg, others: guardrails.check_message(
             lead, msg, others, content.step_ids, content.hours, tz, suppression.get(cid, ()), state,
             care=cared.get(cid), step_kind=kind(msg["step"]))
@@ -94,6 +113,8 @@ def evaluate(monitor: dict, led: ledger.Ledger, content: Content, tz) -> dict:
             msg = pending[-1]
             d.update(step=msg["step"], channel=msg["channel"], due_at=msg["due_at"], send_at=msg["send_at"], message=msg)
             d["blocks"] = check(msg, [m for m in mine if m["id"] != msg["id"]])
+            if hold is not None and hold > now:      # the shop wrote or called since: this message waits (withdrawn, queued again later)
+                d["blocks"] = d["blocks"] + [guardrails.Block("wait", "shop_contact_wait")]
             d["status"] = "blocked" if d["blocks"] else "queued"
         elif mine and mine[-1]["status"] == "rejected" and not (mine[-1]["reason"] or "").startswith(GUARDRAIL_REJECT):
             d.update(status="rejected", step=mine[-1]["step"], channel=mine[-1]["channel"], message=mine[-1])
@@ -109,6 +130,9 @@ def evaluate(monitor: dict, led: ledger.Ledger, content: Content, tz) -> dict:
                     blocks = blocks + guardrails.status_blocks(cared.get(cid))
                 d.update(status="blocked" if blocks else "ended" if state in guardrails.ENDED_STATES else "finished", blocks=blocks)
             else:
+                if hold is not None and hold > due_at:
+                    d["waits_for_shop_contact"] = hold > now      # this rule, not the playbook's wait, holds the step now
+                    due_at = hold
                 local = guardrails.next_allowed(datetime.fromtimestamp(max(due_at, now), tz), content.hours)
                 send_at = int(local.timestamp())
                 d.update(step=step.id, channel=step.channel, due_at=due_at, send_at=send_at)
@@ -147,6 +171,7 @@ def summarize(plan: dict) -> dict:
         "due_by_step": dict(Counter(d["step"] for d in ds if d["status"] == "due")),
         "scheduled_by_step": dict(Counter(d["step"] for d in ds if d["status"] == "scheduled")),
         "blocked_leads": len(blocked),
+        "waiting_for_shop_contact": sum(1 for d in ds if d.get("waits_for_shop_contact") and d["status"] == "scheduled"),
         "blocked_due_now": sum(1 for d in blocked if d["due_at"] is not None and d["due_at"] <= d["now"]),
         "blocked_by_guardrail": dict(Counter(g for d in blocked for g in {b.guardrail for b in d["blocks"]})),
         "blocked_by_reason": dict(Counter(b.reason for d in blocked for b in d["blocks"])),
@@ -198,6 +223,8 @@ def run(shop: Shop, dry_run=False, quiet=False):
             print(f"Waiting drafts rejected because a guardrail now blocks them: {done['withdrawn']}")
     print(f"Waiting for approval now: {s['by_status'].get('queued', 0)}  ({_line(s['queued_by_step'])})")
     print(f"Next step known, not due yet: {s['by_status'].get('scheduled', 0)}  ({_line(s['scheduled_by_step'])})")
+    print(f"  of these, waiting {content.follow_up['wait_after_shop_contact_days']} days after the shop's last message or call: "
+          f"{s['waiting_for_shop_contact']}")
     print(f"Blocked by a guardrail: {s['blocked_leads']} leads, {s['blocked_due_now']} of them due now")
     print(f"  by guardrail: {_line(s['blocked_by_guardrail'])}")
     print(f"  by reason:    {_line(s['blocked_by_reason'])}")

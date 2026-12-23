@@ -29,10 +29,22 @@ Worked    the agent may draft for a lead only if it is open and `skip` is empty.
             already_customer       the record type is no longer LEAD            (guardrail)
             same_phone_as_client   another record with the same phone already has an appointment (guardrail)
             source_not_worked      came from a call or a text (listed, not worked)
-            older_than_30_days     counted only
+            older_than_window      created before the lead window (counted only). The window is the shop's
+                                   rule `lead_follow_up.window_days` in rules.yaml; WORK_WINDOW_DAYS is
+                                   the default when the file does not say
           The two marked "guardrail" come from core/guardrails.skip_reasons, with booked and deleted.
 In task   `in_task`: a worked lead, or one that would be worked had it not been closed (opted out,
           handed off, declined). The page lists these; `worked` are the open ones among them.
+Entry     how a worked lead enters the playbook (the user's decision, 2026-12-22):
+            - every worked lead starts at the playbook's first step, whatever its age and whether or
+              not the shop wrote to it before; later steps count from the agent's own earlier step;
+            - a lead the shop contacted in the last `lead_follow_up.wait_after_shop_contact_days`
+              days (rules.yaml; default WAIT_AFTER_SHOP_CONTACT_DAYS) gets nothing until that many
+              days have passed. "Contacted by the shop" (`last_shop_contact_at`) = the newest
+              outgoing message of any kind in the snapshot (staff text, automatic MoeGo text, email)
+              or call on the record. A message from the customer does not count. The call table has
+              no direction column, so every call counts: the careful reading.
+          core/planner.py applies both; the values are read by `follow_up_rules`.
 Consent   explicit: marketing texts allowed and consent recorded. flag_only: allowed, no consent
           record. none: cannot be texted ("cannot contact").
 
@@ -53,7 +65,11 @@ from core.snapshot import META
 LEAD_START = date(2026, 7, 17)          # lead records exist only from this day
 LEAD_SOURCES = {"ob": "online booking", "if": "intake form", "call": "call", "text": "text"}
 WORKED_SOURCES = ("ob", "if")
-WORK_WINDOW_DAYS = 30
+WORK_WINDOW_DAYS = 90                   # default lead window; the shop's value is rules.yaml lead_follow_up.window_days
+WAIT_AFTER_SHOP_CONTACT_DAYS = 3        # default; the shop's value is rules.yaml lead_follow_up.wait_after_shop_contact_days
+WINDOW_LIMITS = (1, 365)                # what rules.yaml may set the window to, in days
+WAIT_LIMITS = (0, 30)                   # and the wait after the shop's last contact, in days (0 = no wait)
+OLD_LEAD_DAYS = 30                      # the channel table's "over 30d" column: a fixed history figure, not the window
 FORM_LINK_MINUTES = 10                  # an intake form is linked to an "if" lead created this close to it
 FIRST_HOUR = 3600                       # a lead that books within it booked in the visit that created the record
 MIN_RATE_LEADS = 20                     # a rate is shown only for a group of this many leads or more
@@ -107,6 +123,28 @@ DEMO_WINDOW = (date(2026, 10, 19), date(2026, 12, 13))
 DEMO_EXPECTED = {"leads": 224, "booked": 127, "not_booked": 97}
 
 
+def follow_up_rules(rules=None) -> dict:
+    """The two values of rules.yaml `lead_follow_up`, checked. Raises ValueError with the reason."""
+    section = (rules or {}).get("lead_follow_up") or {}
+    out = {"window_days": section.get("window_days", WORK_WINDOW_DAYS),
+           "wait_after_shop_contact_days": section.get("wait_after_shop_contact_days", WAIT_AFTER_SHOP_CONTACT_DAYS)}
+    for key, (low, high) in (("window_days", WINDOW_LIMITS), ("wait_after_shop_contact_days", WAIT_LIMITS)):
+        if type(out[key]) is not int or not low <= out[key] <= high:
+            raise ValueError(f"lead_follow_up.{key} must be a whole number from {low} to {high}")
+    return out
+
+
+def shop_follow_up_rules(shop) -> dict:
+    """`follow_up_rules` for a shop folder; the defaults when the shop has no rules file."""
+    import yaml
+    folder = getattr(shop, "folder", None)
+    path = folder / "rules.yaml" if folder else None
+    try:
+        return follow_up_rules(yaml.safe_load(path.read_text()) if path and path.is_file() else None)
+    except ValueError as err:
+        raise SystemExit(f"Shop content for {shop.slug} is not usable: {err}")
+
+
 def _utc(text):
     return datetime.strptime(text[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
 
@@ -137,6 +175,8 @@ def build(shop: Shop, extra_events=None):
     con = sqlite3.connect(f"file:{shop.snapshot_path}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     tz = ZoneInfo(shop.timezone)
+    follow_up = shop_follow_up_rules(shop)
+    window_days = follow_up["window_days"]
     pulled = {r[0]: r[1] for r in con.execute(f"SELECT table_name, pulled_at_utc FROM {META}")}
     as_of = _utc(min(pulled.values()))   # the as-of date is the oldest pull time in the snapshot
     today = as_of.astimezone(tz).date()
@@ -232,8 +272,10 @@ def build(shop: Shop, extra_events=None):
                                                     "same_phone_as_client": same_phone}) if x != "booked"]
         if r["client_created_from"] not in WORKED_SOURCES:
             skip.append("source_not_worked")
-        if age > WORK_WINDOW_DAYS:
-            skip.append("older_than_30_days")
+        if age > window_days:
+            skip.append("older_than_window")
+        # The shop's last contact: any outgoing message, or a call (direction unknown: every call counts).
+        shop_contacts = [m["create_time"] for m in msgs.get(cid, ()) if is_code(m, "outbound")] + list(calls.get(cid, ()))
         mypets = pets.get(cid, [])
         leads.append({
             "customer_id": cid,
@@ -252,6 +294,7 @@ def build(shop: Shop, extra_events=None):
             "opt_out": opt_out,
             "created_at": int(created_ts),
             "first_staff_text_at": staff[0]["create_time"] if staff else None,
+            "last_shop_contact_at": max(shop_contacts, default=None),
             "last_inbound_at": inbound[-1]["create_time"] if inbound else None,
             "messages_in_snapshot": len(mine),
             "consent_tier": tier,
@@ -324,7 +367,8 @@ def build(shop: Shop, extra_events=None):
         "as_of_local_date": today.isoformat(),
         "definitions": {
             "lead_start": LEAD_START.isoformat(), "lead_sources": LEAD_SOURCES, "worked_sources": list(WORKED_SOURCES),
-            "work_window_days": WORK_WINDOW_DAYS, "message_codes_inferred": MESSAGE_CODES,
+            "work_window_days": window_days, "wait_after_shop_contact_days": follow_up["wait_after_shop_contact_days"],
+            "message_codes_inferred": MESSAGE_CODES,
             "booked": "has at least one real appointment, any status",
         },
         "funnel": {
@@ -394,7 +438,7 @@ def channel_table(leads, key, order, labels) -> list:
     if any(key(x) == "unknown" for x in leads):
         groups.append(("unknown", [x for x in leads if key(x) == "unknown"]))
     for k, group in groups + [("all", leads)]:
-        late, old = [x for x in group if followable(x)], [x for x in group if x["age_days"] > WORK_WINDOW_DAYS]
+        late, old = [x for x in group if followable(x)], [x for x in group if x["age_days"] > OLD_LEAD_DAYS]
         c = _counts(group)
         rows.append({
             "key": k, "label": labels.get(k, k.replace("_", " ")),
@@ -428,7 +472,7 @@ def _print_channels(data):
     print(f"Leads since {data['definitions']['lead_start']} by how the record was created. Booked = at least one real appointment, "
           f"a cancelled one included; a merged record is followed.")
     print(f"A rate is shown only for {MIN_RATE_LEADS} leads or more. \"after 1h\": leads with no appointment one hour after the record "
-          f"was created, and how many of them booked later. \"over 30d\": leads created more than {WORK_WINDOW_DAYS} days before the snapshot.\n")
+          f"was created, and how many of them booked later. \"over 30d\": leads created more than {OLD_LEAD_DAYS} days before the snapshot.\n")
     table(f["channels"])
     known = sum(r["leads"] for r in f["web_sources"] if r["key"] not in ("unknown", "all"))
     print(f"\nBy web source. Limit: the web source is known for {known} of the {f['leads']} leads only "
@@ -593,7 +637,7 @@ def _print(data, show_all):
     for w in f["by_week"]:
         print(f"{w['week']:12} {w['leads']:>6} {w['booked']:>7} {w['not_booked']:>11}{'' if w['full_week'] else '  (part week)'}")
 
-    for label, key in (("All leads that have not booked", "all"), ("Leads the agent works on (last 30 days, form or online booking, not skipped)", "worked")):
+    for label, key in (("All leads that have not booked", "all"), (f"Leads the agent works on (last {data['definitions']['work_window_days']} days, form or online booking, not skipped)", "worked")):
         s = o[key]
         print(f"\n{label}: {s['leads']}")
         print("  state:    " + ", ".join(f"{k} {v}" for k, v in s["by_state"].items()))

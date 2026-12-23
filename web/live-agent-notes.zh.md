@@ -274,6 +274,21 @@ Schedule 标签现在是预约状态页。它的数据是 `state.json` → `sche
 
 没有在浏览器里检查：数字大于 0 的样子（账本里没有模拟预约）。为 0 时页面加载没有脚本错误。详见 `../docs/handover/sim-replies-handover.md`。
 
+## 线索跟进规则（2026 年 12 月 22 日）：设置弹窗里两个真实控件
+
+在 `index.html` 里搜 `lead follow-up rules`（6 处标记）。弹窗是 demo 的 `blkPanel`；其中两个控件现在读写店铺 `rules.yaml` → `lead_follow_up`。弹窗里其余部分仍是 demo 的内容，不改变任何真实规则。
+
+| 内容 | 做法 |
+|---|---|
+| 线索时间窗 | Who 面板，“How long ago”。对线索任务，`whoPane` 调用 `liveWindowChips()`，不再画 demo 的选项：“Last 3 months”（90）和“Last 30 days”（30），来自 `LIVE_WINDOWS`；选中的那个是 `state.json` → `task.work_window_days`。手工在 `rules.yaml` 里写的其他数字会显示成第三个选项。线索任务不再画“Just came in”：它背后没有真实规则 |
+| 店里最后一次联系之后的等待 | 第一步，“Last contact”一行：`liveWaitRow()`，在 `blkPane` 里当这一步是线索任务的第一步（`share`）时加上。一个数字框（`data-lfwait`），0 到 30，值是 `task.wait_after_shop_contact_days`；下面写现在有多少条线索因此在等（`task.waiting_for_shop_contact`） |
+| 保存 | `liveRuleSave(change)` 把 `{window_days: N}` 或 `{wait_after_shop_contact_days: N}` 发到 `POST /api/rules/lead-follow-up`，然后重新读状态。选项一点就保存（点击处理里的 `data-lfrule`）；数字在 `change` 时保存，不是 0 到 30 的整数会在页面里被拒绝。`LIVE_RULE` 存“正在保存”标记和保存后显示的那一行 |
+| 左边的“Leads”卡片 | `whoSay` 对线索任务显示真实的时间窗 |
+
+Who 面板不再改 demo 自己的 `t.who.age`；弹窗里的 Ask 面板（“Which leads?”）和输入的筛选仍会改它，但它不改变任何真实规则。
+
+在另一个端口的浏览器里检查过，保存请求由浏览器里的替身应答：两个控件都能显示、发出正确的请求并显示应答；没有脚本错误。没有检查：真实保存，以及页面显示 90 天（磁盘上的 `state.json` 比这一块旧）。详情：`../docs/handover/window-3mo-handover.md`。
+
 ## 预览
 
 在 `growth-agent-runtime/` 下运行 `python -m runtime serve`，然后打开 `http://127.0.0.1:8775/`。改代码之前启动的 `serve` 仍在跑旧代码（页面是从磁盘读的，服务器不是）：要重启它。在 Claude Code 里：`../../.claude/launch.json` 的 `growth-agent-web` 运行的是同一条命令。

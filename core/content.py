@@ -4,11 +4,12 @@ Everything here is read from shops/<shop>/ and checked on load. It is content, n
 shop swaps the files. What a file may not do is weaken a guardrail (core/guardrails.py): the fixed
 skip list cannot be shortened and the send hours cannot be wider than the code's outer limit.
 """
+import re
 from dataclasses import dataclass, replace
 
 import yaml
 
-from core import guardrails
+from core import guardrails, leads
 from core.shop import Shop
 
 ANCHORS = ("lead_created", "first_call_unanswered", "first_contact", "last_customer_message")
@@ -39,6 +40,7 @@ class Content:
     tone: str = ""               # playbooks/new-lead.md: tone and wording guidance, for the model (piece 5)
     tag_list: object = None      # piece T3: tags.yaml as core.tags.load_list gives it (each tag's action and rule), or None
     priority: object = None      # piece T4: the `priority:` section of rules.yaml as core.priority.parse gives it
+    follow_up: object = None     # the `lead_follow_up:` section of rules.yaml as core.leads.follow_up_rules gives it
 
     @property
     def step_ids(self):
@@ -85,7 +87,7 @@ def parse(playbook: dict, rules: dict, templates: dict) -> Content:
         raise ValueError(f"no template for step(s) {lacking}")
     from core import priority                        # here, not at the top: core.priority imports the ledger
     return Content(steps=tuple(steps), hours=hours, templates=dict(texts), rules=rules,
-                   priority=priority.parse(rules.get("priority")))
+                   priority=priority.parse(rules.get("priority")), follow_up=leads.follow_up_rules(rules))
 
 
 def load(shop: Shop) -> Content:
@@ -105,6 +107,46 @@ def load(shop: Shop) -> Content:
     from core import tags as shop_tags               # here, not at the top: core.tags imports this module's users
     parsed = replace(parsed, tag_list=shop_tags.load_list(shop))
     return replace(parsed, tone=tone.read_text().strip()) if tone.is_file() else parsed
+
+
+class BadRule(Exception):
+    pass
+
+
+def save_follow_up(shop: Shop, changes: dict) -> dict:
+    """Write the page's change to `lead_follow_up` in the shop's rules.yaml and return the section as it now
+    stands. Only the two numbers change: each is one line of the file, replaced in place, so the comments
+    and every other rule stay as written. The new file is parsed and checked whole before it replaces the
+    old one; a value outside the limits of core/leads.py raises BadRule and nothing is written."""
+    path = shop.folder / "rules.yaml"
+    text = path.read_text()
+    if not changes or set(changes) - {"window_days", "wait_after_shop_contact_days"} or any(type(v) is not int for v in changes.values()):
+        raise BadRule("Send window_days or wait_after_shop_contact_days, as whole numbers")
+    try:
+        leads.follow_up_rules({"lead_follow_up": changes})
+    except ValueError as err:
+        raise BadRule(str(err))
+    section = re.search(r"(?m)^lead_follow_up:[ \t]*\n((?:[ \t]+\S.*\n|[ \t]*#.*\n|[ \t]*\n)*)", text)
+    if not section:
+        raise BadRule("rules.yaml has no lead_follow_up section")
+    body = section.group(1)
+    for key, value in changes.items():
+        body, done = re.subn(rf"(?m)^([ \t]+{key}:[ \t]*)\d+", rf"\g<1>{value}", body)
+        if done != 1:
+            raise BadRule(f"rules.yaml has no line for lead_follow_up.{key}")
+    new = text[:section.start(1)] + body + text[section.end(1):]
+    try:
+        loaded = yaml.safe_load(new)
+        out = leads.follow_up_rules(loaded)
+        guardrails.parse_hours(loaded["send_hours"])
+    except (ValueError, KeyError, yaml.YAMLError) as err:
+        raise BadRule(f"The change would leave rules.yaml unusable: {err}")
+    if any(out[k] != v for k, v in changes.items()):
+        raise BadRule("The change did not land in rules.yaml")
+    tmp = path.with_suffix(".yaml.tmp")
+    tmp.write_text(new)
+    tmp.replace(path)
+    return out
 
 
 def render(text, shop: Shop, first_name="", pet_name="") -> str:

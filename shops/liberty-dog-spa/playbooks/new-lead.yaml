@@ -12,10 +12,16 @@
 #   after       what the wait counts from:
 #                 lead_created            when the lead record was created
 #                 first_call_unanswered   when the agent's first call was delivered and not picked up
-#                 first_contact           the shop's first real text, or the agent's first delivered message
+#                 first_contact           the agent's first delivered message (not a text the shop sent itself)
 #                 last_customer_message   the lead's last message
 #   wait        minutes, hours or days after that moment
-#   first_contact: true   a text the shop really sent counts as this step done
+#   first_contact: true   the step is a first contact: the writer opens it as one
+#
+# How a lead enters (the user's decision, 2026-12-22): every worked lead starts at the first step,
+# whatever its age and whether or not the shop wrote to it before; later steps count from the agent's
+# own earlier step. A lead the shop contacted in the last few days waits first
+# (rules.yaml: lead_follow_up.wait_after_shop_contact_days). A lead who wrote and did not book
+# gets `quiet_nudge` instead of the first call, as before.
 #   kind        first_contact, nudge or check_in (added by build piece T3; code reads it):
 #                 nudge      not written for an unhappy customer, nor for a lead whose tag has the rule no_nudge
 #                 check_in   not written for an unhappy customer; a no_nudge tag lets it through
@@ -28,7 +34,7 @@ steps:
   - id: first_call
     label: First call
     channel: call
-    for_states: [not_contacted]
+    for_states: [not_contacted, contacted_no_reply]     # a lead the shop texted before starts here too
     after: lead_created
     wait: {minutes: 5}          # "within 5 minutes" is recorded as a rule; a snapshot cannot measure it
     first_contact: true

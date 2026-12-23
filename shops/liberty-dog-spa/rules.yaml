@@ -17,6 +17,20 @@ send_hours:
   start: "09:00"
   end: "19:00"
 
+# New-lead follow-up: which leads the agent works on, and when a lead the shop already contacted may
+# hear from the agent (the user's decision, 2026-12-22). Read by core/leads.py; the page's settings
+# dialog ("New lead follow-up") reads and writes these two numbers, one per line, in this form.
+#   window_days                    leads created in the last N days are worked; older ones are counted only.
+#                                  90 = "Last 3 months", 30 = "Last 30 days". 1 to 365.
+#   wait_after_shop_contact_days   a lead the shop wrote to or called in the last N days gets nothing from
+#                                  the agent until N days have passed. Counts every outgoing message (staff
+#                                  text, automatic MoeGo text, email) and every call; a message from the
+#                                  customer does not count. 0 to 30; 0 = no wait.
+# Every other worked lead starts at the first step of the playbook, whatever its age.
+lead_follow_up:
+  window_days: 90
+  wait_after_shop_contact_days: 3
+
 # Who is never contacted. These four are fixed in code and cannot be removed here;
 # removing one from this list stops the program with an error.
 skip:

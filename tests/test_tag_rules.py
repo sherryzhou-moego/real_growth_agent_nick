@@ -199,7 +199,7 @@ class Plan(unittest.TestCase):
     def setUp(self):
         self.led = ledger.Ledger()
         self.content = dataclasses.replace(tp.CONTENT, tag_list=LIST)
-        self.old = tp.lead(2, "contacted_no_reply", "2026-12-10 10:00", first_staff_text_at=tp.at("2026-12-10 11:00"))   # day 7 text is due
+        self.old = tp.lead(2, "contacted_no_reply", "2026-12-10 10:00", first_staff_text_at=tp.at("2026-12-10 11:00"))   # the shop texted before; the first step is due
 
     def decide(self, *leads):
         return planner.evaluate(tp.monitor(*leads), self.led, self.content, tp.TZ)
@@ -225,7 +225,7 @@ class Plan(unittest.TestCase):
     def test_an_unhappy_lead_gets_no_nudge(self):
         self.led.set_lead_status(2, "unhappy", "real", evidence_message_id=5, last_message_id=5, since=100)
         d = self.decide(self.old)["leads"][2]
-        self.assertEqual((d["step"], d["status"], reasons(d["blocks"])), ("day_7_text", "blocked", ["unhappy_no_nudge"]))
+        self.assertEqual((d["step"], d["status"], reasons(d["blocks"])), ("first_call", "blocked", ["unhappy_no_nudge"]))      # the shop wrote before: the first step is a nudge to them
         self.led.set_lead_status(1, "unhappy", "real", evidence_message_id=6, last_message_id=6, since=100)
         self.assertEqual(self.decide(tp.lead(1))["leads"][1]["status"], "due")         # a first contact is not a nudge
 

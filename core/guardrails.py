@@ -330,6 +330,7 @@ def check_booking(booking, free, service=None, staff_role=None, roles=(), lead=N
 
 # How a block reads in the page and in the command's output.
 REASON_LABELS = {
+    "shop_contact_wait": "The shop wrote to or called this lead a few days ago: the message waits (rules.yaml: lead_follow_up)",
     "slot_not_open": "This time is not open: it is taken, outside the hours, in the past or more than 14 days ahead",
     "unknown_service": "The service is not in the shop's catalog",
     "price_not_in_catalog": "The reply states a price that is not a catalog price",

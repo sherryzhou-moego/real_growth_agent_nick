@@ -25,6 +25,7 @@ Where to look: `INDEX.md` lists every document with when to read it; read it fir
 - **Booked** = the lead has at least one real appointment, a cancelled one included; a record merged into another is followed.
 - **Seven lead states**: not contacted, contacted with no reply, replied but not booked, booked, declined, opted out, handed off. "Declined" ends the playbook but is not a suppression.
 - **Every timed message waits for the user's approval.** Replies inside a conversation go out on their own, except for an unhappy customer: those are held for the user. An angry customer or an open complaint gets no reply: the lead goes to the user.
+- **Which leads are worked, and how a lead enters the playbook**: leads created inside the lead window (90 days); every worked lead starts at the first step, whatever its age; a lead the shop contacted in the last 3 days waits. The two numbers are `lead_follow_up` in the shop's `rules.yaml`, which the page's settings dialog saves through `POST /api/rules/lead-follow-up` (`content.save_follow_up`): that endpoint may change those two lines and nothing else.
 - All of these are defined at the top of `core/leads.py`. Change them there and nowhere else.
 
 ## How to run

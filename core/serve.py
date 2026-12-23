@@ -39,6 +39,13 @@ Bound to 127.0.0.1 and nothing else. It serves the files in web/ and these endpo
                                         and typed conversations, bookings and tags go; what the user did stays. The
                                         answer holds counts only. No model is reached
 
+    POST /api/rules/lead-follow-up      the settings dialog "New lead follow-up": the lead window and the wait after
+                                        the shop's last contact. Body: {"window_days": N} and/or
+                                        {"wait_after_shop_contact_days": N}, whole numbers inside the limits of
+                                        core/leads.py. It changes those two lines of the shop's rules.yaml
+                                        (core/content.py save_follow_up), then runs the plan and rewrites state.json,
+                                        as a restart of `serve` would. No guardrail can be changed here. No model
+
 A write is answered only when all of these hold (`_write_ok`):
   - the Host header is this server's own address (the same check as every GET);
   - the Origin header, when the browser sends one, is this server's own origin, and Sec-Fetch-Site,
@@ -53,13 +60,15 @@ Later pieces add their endpoints here (send as customer, advance the clock, ask,
 """
 import json
 import re
+import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from core import apikey, approval, ask, bookings, chat, model, simulator, tags, writer
+from core import apikey, approval, ask, bookings, chat, content, model, simulator, tags, writer
 from core.shop import ROOT, Shop
 from core.state import state_path, write_state
 
+_REBUILD = threading.Lock()   # one rebuild of the lead list and the plan at a time
 HOST = "127.0.0.1"          # fixed on purpose: the page holds real customer data
 DEFAULT_PORT = 8775
 WEB_DIR = ROOT / "web"
@@ -76,6 +85,7 @@ _LEAD_CHAT = re.compile(r"^/api/leads/c([1-9]\d{0,15})/(say|hand-back|advance|cl
                         r"approve-reply|edit-reply|reject-reply)$")
 _ASK = "/api/ask"                                   # piece 8
 _RESET = "/api/simulation/reset"                    # the page's reset button; the same code as `simulate --reset`
+_FOLLOW_UP = "/api/rules/lead-follow-up"            # the settings dialog: the two numbers of rules.yaml lead_follow_up
 _PROPOSAL = re.compile(r"^/api/proposals/([1-9]\d{0,11})/(accept|decline)$")
 
 
@@ -150,7 +160,7 @@ class Handler(SimpleHTTPRequestHandler):
         key = path in (_KEY, _KEY + "/test", _KEY + "/remove")
         talk = _LEAD_CHAT.match(path)
         proposal = _PROPOSAL.match(path)
-        if not found and not cancel and not write and not key and not talk and not proposal and path not in (_BOOKINGS, _ASK, _RESET):
+        if not found and not cancel and not write and not key and not talk and not proposal and path not in (_BOOKINGS, _ASK, _RESET, _FOLLOW_UP):
             return self._refuse(404, "not_found", "No such endpoint")
         try:
             length = int(self.headers.get("Content-Length") or "")
@@ -166,6 +176,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._key(path, body)
         if path == _RESET:
             return self._reset(body)
+        if path == _FOLLOW_UP:
+            return self._follow_up(body)
         if write:
             return self._write(int(write.group(1)), body)
         if talk:
@@ -265,6 +277,23 @@ class Handler(SimpleHTTPRequestHandler):
             return self._refuse(400, "bad_fields", "This takes no fields")
         done = simulator.reset_counts(self.shop)
         return self._json(200, {"ok": True, "removed": done["removed"], "kept_user_actions": done["kept_user_actions"]})
+
+    # ── the settings dialog: the lead window and the wait after the shop's last contact (rules.yaml) ──
+    def _follow_up(self, body):
+        """Two numbers of the shop's rules.yaml, nothing else. Then the plan runs, as it does when `serve`
+        starts: drafts that are now due are queued, a waiting message a rule now holds is withdrawn."""
+        if not isinstance(body, dict):
+            return self._refuse(400, "bad_fields", "Send window_days or wait_after_shop_contact_days")
+        try:
+            saved = content.save_follow_up(self.shop, body)
+        except content.BadRule as err:
+            return self._refuse(400, "bad_rule", str(err))
+        from core import planner
+        with _REBUILD:
+            planner.run(self.shop, quiet=True)
+            state = write_state(self.shop)
+        return self._json(200, {"ok": True, "lead_follow_up": saved, "in_task": state["task"]["in_task"],
+                                "waiting_for_approval": len(state["queue"])})
 
     # ── bookings (piece 4): local rows only, origin typed; nothing is written to MoeGo ──
     def _booking(self, body, cancel_id):

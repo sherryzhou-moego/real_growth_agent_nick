@@ -3514,6 +3514,35 @@
     } else r.note = { bad: true, text: (a && a.error) || 'The server did not answer. Nothing was reset.' };
     render(); liveActSync();
   }
+  /* ── 03-live-agent (lead follow-up rules): the two real controls of the settings dialog "New lead follow-up".
+     The lead window (Who pane, "How long ago") and the wait after the shop's last contact (first step, "Last contact") are the
+     two numbers of the shop's rules.yaml → lead_follow_up. Read from state.json → task.work_window_days and
+     task.wait_after_shop_contact_days; saved by POST /api/rules/lead-follow-up, which then runs the plan and rewrites state.json.
+     Every other control of that dialog is still the demo's own and changes nothing real. */
+  const LIVE_RULE = { busy: false, note: null };
+  const LIVE_WINDOWS = [[90, 'Last 3 months'], [30, 'Last 30 days']];
+  const liveRuleNote = () => (LIVE_RULE.note ? `<span class="${LIVE_RULE.note.bad ? 'la-err' : 'la-hint'}" role="status">${esc(LIVE_RULE.note.text)}</span>` : '');
+  function liveWindowChips() {
+    const t = LIVE.state && LIVE.state.task, now = t ? t.work_window_days : null, off = LIVE_RULE.busy || !t ? ' disabled' : '';
+    const opts = now === null || LIVE_WINDOWS.some(w => w[0] === now) ? LIVE_WINDOWS : [[now, `Last ${now} days`], ...LIVE_WINDOWS];      // a number typed into rules.yaml by hand
+    return `<div class="bk-tags"><span class="set-label">How long ago<small>Real rule · rules.yaml</small></span><span class="sk-chips">${opts.map(([v, l]) => `<button class="sk-chip ${now === v ? 'on' : ''}" data-lfrule="window_days:${v}" type="button" aria-pressed="${now === v}"${off}>${l}</button>`).join('')}</span>${liveRuleNote()}</div>`;
+  }
+  function liveWaitRow() {
+    const t = LIVE.state && LIVE.state.task, n = t && t.wait_after_shop_contact_days !== undefined ? t.wait_after_shop_contact_days : '', w = t ? t.waiting_for_shop_contact || 0 : 0;
+    return setRow('lastc', 'Last contact', `<span class="bk-when"><span>Wait</span><label><input class="sp-amt" data-lfwait="1" type="number" min="0" max="30" step="1" value="${n}" aria-label="Days to wait after the shop’s last message"${LIVE_RULE.busy || !t ? ' disabled' : ''}>days</label><span>after the shop’s last message</span></span>${liveRuleNote()}`,
+      `Texts, emails and calls from the shop count. 0 = no wait<br>${w} waiting now · Real rule · rules.yaml`);
+  }
+  async function liveRuleSave(change) {
+    if (LIVE_RULE.busy) return;
+    LIVE_RULE.busy = true; LIVE_RULE.note = { bad: false, text: 'Saving, then rebuilding the lead list and the drafts…' }; render();
+    const a = await liveJson('/api/rules/lead-follow-up', change);
+    LIVE_RULE.busy = false;
+    if (a && a.ok) {
+      LIVE_RULE.note = { bad: false, text: `Saved in rules.yaml. ${a.in_task} leads in the task, ${a.waiting_for_approval} messages waiting for you.` };
+      await liveFetch();
+    } else LIVE_RULE.note = { bad: true, text: (a && a.error) || 'The server did not answer. Nothing was saved.' };
+    render();
+  }
   // Dashboard "Needs you": the drafts waiting for the user, each with its four actions; under them, the drafts waiting for a rewrite.
   const liveWaits = q => !q.awaiting_rewrite && !(q.blocked || []).length;
   const liveNeedsOpen = () => (LIVE.state ? LIVE.state.queue.filter(liveWaits).length + (LIVE.state.needs_you || []).length : 0);
@@ -7316,7 +7345,8 @@
     return { winback: () => (o.lapsed === 'year' ? 'Away twice their usual gap, under a year' : 'Away twice their usual gap'), recurring: () => (f.blk ? '' : o.after === 'reg' ? 'Every regular' : 'Comes like clockwork'), fill: () => (o.who === 'due' ? 'Due this week' : 'Due or overdue'), holiday: () => (o.who === 'regulars' ? 'Regulars I can contact' : 'Clients on a recurring schedule') }[baseOf(f)];
   }
   function whoSay(f, who = apT(f).who || {}, pane = 0) {
-    const pick = groupsOf(baseOf(f), pane).map(g => [g, who[g[0]] || []]).filter(x => x[1].length).map(([g, v]) => (g[2] ? g[2].filter(y => v.includes(y[0])).map(y => (g[0] === 'talked' ? (y[0] === 'yes' ? 'Talked, didn’t book' : 'No conversation yet') : y[1])) : g[0] === 'breed' && v.length > 2 ? [`${v.length} breeds`] : v).join(' or '));
+    const liveAge = g => g[0] === 'age' && isLead(f) && LIVE.state;      // 03-live-agent (lead follow-up rules): the card says the real window
+    const pick = groupsOf(baseOf(f), pane).map(g => [g, who[g[0]] || []]).filter(x => x[1].length || liveAge(x[0])).map(([g, v]) => (liveAge(g) ? [(LIVE_WINDOWS.find(w => w[0] === LIVE.state.task.work_window_days) || [0, `Last ${LIVE.state.task.work_window_days} days`])[1]] : g[2] ? g[2].filter(y => v.includes(y[0])).map(y => (g[0] === 'talked' ? (y[0] === 'yes' ? 'Talked, didn’t book' : 'No conversation yet') : y[1])) : g[0] === 'breed' && v.length > 2 ? [`${v.length} breeds`] : v).join(' or '));
     if (!pane && whoBase(f) && whoBase(f)()) pick.unshift(whoBase(f)());
     return pick.length ? pick.join(' · ') : pane ? (baseOf(f) === 'holiday' ? 'Every holiday' : 'Any day with room') : 'Everyone';
   }
@@ -7387,6 +7417,7 @@
   function whoPane(f, rows = [], pane = 0) {
     const t = apT(f), b = baseOf(f), who = t.whoDraft || t.who, m = members(f, who), names = onList(m) + m.skipped.length + m.left.length, real = m.wait.some(x => x.real), few = PHONE.matches && !t.allNames && !real && names > 5, long = !PHONE.matches && !t.allNames && !real && names > WHO_MAX * 2;      // with real clients waiting, only they are named
     const groups = groupsOf(b, pane).map(g => {
+      if (g[0] === 'age' && isLead(f)) return liveWindowChips();      // 03-live-agent (lead follow-up rules): the real lead window
       const one = g[0] === 'age', on = (who[g[0]] || []).length ? who[g[0]] : one ? ['all'] : [], opts = optLabels(b, g, m.all), fold = !g[2] && opts.length > 4 && !(t.openTag || {})[g[0]], shown = fold ? opts.filter(o => on.includes(o[0])) : opts;
       if (!opts.length) return '';
       return `<div class="bk-tags"><span class="set-label">${g[1]}</span><span class="sk-chips">${shown.map(([v, l]) => `<button class="sk-chip ${on.includes(v) ? 'on' : ''}" data-bktag="${g[0]}:${esc(v)}" type="button" aria-pressed="${on.includes(v)}">${esc(l)}</button>`).join('')}${fold ? `<button class="sk-chip more" data-bktags="${g[0]}" type="button">${on.length ? 'Change' : 'Choose'} ▾</button>` : ''}</span></div>`;
@@ -7446,6 +7477,7 @@
     const plan = first && f.id === 'rebook' && planPhase('xmas') === 'on' ? 'Your Christmas plan: 3 days before, until Jan 3. A change here ends it' : '';
     const rows = first && b === 'winback' ? [row('tod', 'Time of day', `<span class="bk-when">${tod}</span>`)]      // it works down its list a few a day: there is no wait to set
       : [row('when', 'When', first && b === 'fill' ? `<span class="seg-group">${when}</span>${tod}` : `<span class="bk-when" data-step="${i}">${when}${tod}</span>`, plan || (first && ['rebook', 'holiday'].includes(b) ? (n.d ? '' : '0 = on the day') : !x.side && queued(f) && !waitOf(n) ? '0 = when it’s their turn' : by !== 'team' && waitOf(n) < DAYM ? 'Outside 9 AM–7 PM, it waits until 9 AM' : ''))];
+    if (share) rows.push(liveWaitRow());      // 03-live-agent (lead follow-up rules): the real wait after the shop's last contact
     if (!x.side) { const p = paceOf(f); rows.push(row('pace', 'New people a day', `<span class="bk-pace"><input class="sp-amt" data-bkpacen="${f.id}" type="number" min="1" step="1" value="${p || ''}" aria-label="New people a day">${setSeg([['0', 'No limit']], p ? '' : '0', v => `data-bkpace="${v}"`)}</span>`, `First contacts only, not follow-ups<br>${paceLive(f)}`)); }
     if (first && b === 'winback') rows.push(own('order'));
     rows.push(row(share ? 'first' : 'how', 'How', seg(ways, by, v => (share ? `data-setopt="first:${v}"` : `data-bkhow="${i}:${v}"`))));
@@ -7687,6 +7719,12 @@
   });
   document.addEventListener('change', e => {
     const d = e.target.dataset || {}, f = isBlk(flowById(state.panel)) ? flowById(state.panel) : null;
+    if (d.lfwait) {      // 03-live-agent (lead follow-up rules): a whole number from 0 to 30, else the saved value comes back
+      const n = Number(e.target.value), now = LIVE.state ? LIVE.state.task.wait_after_shop_contact_days : undefined;
+      if (e.target.value.trim() !== '' && Number.isInteger(n) && n >= 0 && n <= 30) { if (n !== now) liveRuleSave({ wait_after_shop_contact_days: n }); }
+      else { e.target.value = now === undefined ? '' : now; LIVE_RULE.note = { bad: true, text: 'A whole number of days from 0 to 30.' }; render(); }
+      return;
+    }
     if (f && d.bkname) { f.name = f.name.trim(); f.nameAt = f.name; return; }
     if (!f || !(d.bkwhen || d.bkamt || d.bktod || d.bkpacen)) return;
     if (d.bkpacen) { const n = Math.round(Number(e.target.value)); if (Number.isSafeInteger(n) && n > 0) setPace(f, n); e.target.value = paceOf(f) || ''; render(); return; }
@@ -9657,6 +9695,7 @@
     if ((t = hit('[data-lkdo]'))) { liveKeyPost(t.dataset.lkdo); return; }
     if (hit('[data-lklog]')) { liveLogToggle(); return; }
     if ((t = hit('[data-lrdo]'))) { liveReset(t.dataset.lrdo); return; }      // 03-live-agent (reset button)
+    if ((t = hit('[data-lfrule]'))) { const [k, v] = t.dataset.lfrule.split(':'); if (!LIVE.state || LIVE.state.task[k === 'window_days' ? 'work_window_days' : k] !== Number(v)) liveRuleSave({ [k]: Number(v) }); return; }      // 03-live-agent (lead follow-up rules)
     // 03-live-agent (piece 4): the Schedule page. Pick an open time, confirm it as a test booking, or cancel a booking.
     if ((t = hit('[data-lspick]'))) { const [sid, day, m] = t.dataset.lspick.split(':'); LIVE.sched.pick = { staff_id: Number(sid), day, min: Number(m) }; LIVE.sched.note = null; render(); const c = document.getElementById('lsConfirm'); if (c) c.scrollIntoView({ block: 'nearest' }); return; }
     if (hit('[data-lsunpick]')) { LIVE.sched.pick = null; render(); return; }

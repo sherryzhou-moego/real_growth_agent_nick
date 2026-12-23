@@ -95,10 +95,41 @@ class LeadStates(unittest.TestCase):
         self.assertEqual(self.by_id[3]["state"], "replied_not_booked")
 
     def test_skip_reasons(self):
-        self.assertEqual(self.by_id[6]["skip"], ["older_than_30_days"])
+        self.assertEqual(self.by_id[6]["skip"], ["older_than_window"])
         self.assertEqual(self.by_id[7]["skip"], ["source_not_worked"])
         self.assertEqual(self.by_id[8]["skip"], ["same_phone_as_client"])
         self.assertEqual(sorted(i for i, x in self.by_id.items() if x["worked"]), [1, 2, 3])
+
+    def test_the_window_is_the_shops_rule(self):
+        """No rules file: the default, 90 days. A shop folder whose rules.yaml says 5 days: only newer leads are worked."""
+        self.assertEqual(self.data["definitions"]["work_window_days"], leads.WORK_WINDOW_DAYS)
+        self.assertEqual(self.data["definitions"]["wait_after_shop_contact_days"], leads.WAIT_AFTER_SHOP_CONTACT_DAYS)
+        folder = Path(self.dir.name) / "shop"
+        folder.mkdir()
+        (folder / "rules.yaml").write_text("lead_follow_up:\n  window_days: 5\n  wait_after_shop_contact_days: 1\n")
+
+        @dataclass(frozen=True)
+        class ShopWithRules(FakeShop):
+            folder: Path = None
+        data = leads.build(ShopWithRules(self.path, folder=folder))
+        self.assertEqual(data["definitions"]["work_window_days"], 5)
+        self.assertEqual(sorted(x["customer_id"] for x in data["leads"] if x["worked"]), [])
+        self.assertEqual(data["open_leads"]["skip_reasons"]["older_than_window"], 5)
+        (folder / "rules.yaml").write_text("lead_follow_up:\n  window_days: 0\n")
+        with self.assertRaises(SystemExit):
+            leads.build(ShopWithRules(self.path, folder=folder))
+
+    def test_the_shops_last_contact_is_any_outgoing_message_or_call_never_the_customers(self):
+        self.assertEqual(self.by_id[1]["last_shop_contact_at"], ts("2026-12-10 12:00"))    # an automatic text counts
+        self.assertEqual(self.by_id[2]["last_shop_contact_at"], ts("2026-12-11 12:00"))
+        self.assertEqual(self.by_id[3]["last_shop_contact_at"], ts("2026-12-12 12:00"))    # not the customer's later message
+        self.assertIsNone(self.by_id[8]["last_shop_contact_at"])
+        con = sqlite3.connect(self.path)
+        con.execute("INSERT INTO calls VALUES (8, ?, 0)", (ts("2026-12-16 09:00"),))
+        con.commit()
+        con.close()
+        again = {x["customer_id"]: x for x in leads.build(FakeShop(self.path))["leads"]}
+        self.assertEqual(again[8]["last_shop_contact_at"], ts("2026-12-16 09:00"))          # a call counts
 
     def test_events_from_another_origin_change_the_state(self):
         data = leads.build(FakeShop(self.path), extra_events={

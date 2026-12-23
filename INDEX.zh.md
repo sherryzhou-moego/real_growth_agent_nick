@@ -38,6 +38,7 @@
 | `docs/handover/piece-t4-handover.md` | 要改 lead 怎么排序时读：档位、`rules.yaml` 的 `priority:` 一节、理由那一句、哪些 lead 不参加排序、`plan` 和 `write` 的处理顺序，或页面和 Ask 面板里的档位（T4）。 |
 | `docs/handover/piece-8-handover.md` | 要改 Ask 面板时读：它的读取工具、Ask 调用收到的内容、对答案里数字的检查、提案以及接受提案后的效果、三个 Ask 接口或页面里的聊天（第 8 块）；或者要开始第 T4 块（线索优先级）或第 9 块（回顾和报告）时读。 |
 | `docs/handover/reset-button-handover.md` | 要改页面上怎么重置模拟时读：“Reset the simulation”按钮、它的接口 `POST /api/simulation/reset`，或重置后报告的数量。 |
+| `docs/handover/window-3mo-handover.md` | 在以下情况阅读本文件：要改 Agent 跟进哪些线索（线索时间窗）、线索怎么进入流程、店里最后一次联系之后的等待、`rules.yaml` 的 `lead_follow_up` 一节、它的接口 `POST /api/rules/lead-follow-up`，或设置弹窗“New lead follow-up”里两个真实控件。 |
 | `docs/handover/sim-replies-handover.md` | 在以下情况阅读本文件：要改顾客模拟器扮演谁（`shops/liberty-dog-spa/attitudes.yaml` 里的顾客和它们的字段、回复比例、顾客怎么分给线索、从不回复的顾客），或要改页面上的“Booked by the agent”数字；或者要做编辑这些顾客的页面。 |
 | `docs/handover/lead-definition-finding.md` | 需要了解“线索”和“已预约”是怎么定义出来、怎么和演示页数字对上的这段经过时读；现行定义在 `growth-agent-runtime/core/leads.py` 的开头。 |
 | `docs/handover/services-research-handover.md` | 只需要服务调研的简短版（行过滤条件、陷阱、关键数量），不想打开完整的 `growth-agent-runtime/docs/services-research.md` 时读。 |

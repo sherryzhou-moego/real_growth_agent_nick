@@ -274,6 +274,21 @@ The real numbers beside it (`task.by_state`, the funnel) are not changed: a lead
 
 Not checked in a browser: the number above 0 (no simulated booking was in the ledger). At 0 the page loads with no script error. Details: `../docs/handover/sim-replies-handover.md`.
 
+## Lead follow-up rules (December 22, 2026): the settings dialog's two real controls
+
+Search `index.html` for `lead follow-up rules` (6 marked places). The dialog is the demo's `blkPanel`; two of its controls now read and write the shop's `rules.yaml` → `lead_follow_up`. Everything else in the dialog is still the demo's and changes nothing real.
+
+| What | How |
+|---|---|
+| The lead window | Who pane, "How long ago". `whoPane` calls `liveWindowChips()` for the lead task instead of drawing the demo's chips: "Last 3 months" (90) and "Last 30 days" (30), from `LIVE_WINDOWS`; the one that is on is `state.json` → `task.work_window_days`. Another number typed into `rules.yaml` by hand shows as a third chip. "Just came in" is not drawn for the lead task: no real rule stands behind it |
+| The wait after the shop's last contact | First step, row "Last contact": `liveWaitRow()`, added in `blkPane` when the step is the lead task's first step (`share`). A number field (`data-lfwait`), 0 to 30, value `task.wait_after_shop_contact_days`; under it, how many leads wait for this now (`task.waiting_for_shop_contact`) |
+| Saving | `liveRuleSave(change)` posts `{window_days: N}` or `{wait_after_shop_contact_days: N}` to `POST /api/rules/lead-follow-up`, then reads the state again. A chip saves on click (`data-lfrule` in the click handler); the number saves on `change`, and a value that is not a whole number from 0 to 30 is refused in the page. `LIVE_RULE` holds the busy flag and the line shown after a save |
+| The "Leads" card on the left | `whoSay` shows the real window for the lead task |
+
+The demo's own `t.who.age` is no longer changed from the Who pane; the dialog's Ask panel ("Which leads?") and the typed filters still change it, and it changes nothing real.
+
+Checked in a browser on a separate port with the save request answered by a stand-in: both controls render, send the right request and show the answer; no script error. Not checked: a real save, and the page showing 90 days (the `state.json` on disk was older than this piece). Details: `../docs/handover/window-3mo-handover.md`.
+
 ## Preview
 
 `python -m runtime serve` from `growth-agent-runtime/`, then `http://127.0.0.1:8775/`. A `serve` started before a code change still runs the old code (the page is read from disk, the server is not): restart it. From Claude Code: the `growth-agent-web` entry in `../../.claude/launch.json` runs the same command.

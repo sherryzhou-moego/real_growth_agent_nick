@@ -33,7 +33,7 @@ from core import guardrails
 from core.content import render
 from core.memory import FILE_NAME as MEMORY_FILE
 from core.model import MODEL as MODEL_NAME
-from core.leads import CLOSED_STATES, LEAD_SOURCES, MESSAGE_CODES, OPEN_STATES
+from core.leads import CLOSED_STATES, LEAD_SOURCES, MESSAGE_CODES, OPEN_STATES, WAIT_AFTER_SHOP_CONTACT_DAYS
 from core.shop import Shop
 
 ORIGIN_REAL = "real"
@@ -429,6 +429,11 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
             "id": "lead",
             "origin": ORIGIN_REAL,
             "work_window_days": monitor["definitions"]["work_window_days"],
+            # The shop's rule (rules.yaml: lead_follow_up), with the lead window above. The page's settings
+            # dialog shows both and saves them through POST /api/rules/lead-follow-up.
+            "wait_after_shop_contact_days": monitor["definitions"].get("wait_after_shop_contact_days", WAIT_AFTER_SHOP_CONTACT_DAYS),
+            "waiting_for_shop_contact": sum(1 for d in (plan or {"leads": {}})["leads"].values()
+                                            if d.get("waits_for_shop_contact") and d["status"] == "scheduled"),
             "worked": len(open_leads),              # open leads: the ones still to be worked
             "in_task": len(leads),                  # with the ones closed without a booking
             "by_state": by_state,
