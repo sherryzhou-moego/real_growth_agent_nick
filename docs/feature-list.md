@@ -1,6 +1,8 @@
-# Feature list: seven stages, each feature with its goal, reason, effect and supporting capabilities
+# Growth Agent product list
 
-**For the user only. AI sessions must not read, search or use this file as context.** The source of truth is the code, `docs/plan.md`, `docs/tag-change-plan.md` and the hand-over notes in `docs/handover/`. This file is a dated summary for a person, updated on 2026-12-22 after pieces 4 to 8 and T1 to T3 were built, with T4 being built.
+New lead follow-up, in seven stages. Each feature has its goal, reason, effect today and supporting capabilities. **Part of the content is demo only, used for debugging**: the features marked "demo only" and the four notes below describe how the test version works, not the product.
+
+**For the user only. AI sessions must not read, search or use this file as context.** The source of truth is the code, `docs/plan.md`, `docs/tag-change-plan.md` and the hand-over notes in `docs/handover/`. This file is a dated summary for a person, updated on 2026-12-22 after pieces 4 to 8 and T1 to T4 were built.
 
 It follows the seven stages of the agent's work. Each stage starts with the ideal. Each feature then has four parts:
 
@@ -15,7 +17,7 @@ It follows the seven stages of the agent's work. Each stage starts with the idea
 | **Partly** | Usable, with something missing; the capabilities say what |
 | **Not yet** | Does not work yet |
 
-Four things to know first:
+Demo only, used for debugging: four things about the test version behind this list.
 
 - **Nothing is ever sent to a real customer.** That is the design of this test version. Where a conversation "works", the customer is either a second AI that plays the customer (the simulator) or you typing as the customer.
 - **The agent writes its own messages and holds conversations.** Writing, replying and the simulated customer use Claude Opus 5.6; tagging one lead uses the cheaper Claude Haiku 5.5. Phones, emails and owner names never go to the model.
@@ -27,14 +29,14 @@ Four things to know first:
 | Stage | Ideal | Features | Today in one line |
 |---|---|---|---|
 | 1. Get to know the shop | Read the shop's data; collect goals, preferences and house rules with a survey and interviews | 2 work, 3 partly, 2 not yet | Knows the data, prices and open times. The shop's own rules, tone and policies are defaults or missing. Knows nothing about the industry or the local market |
-| 2. Spot the opportunity | Find the new leads that did not book; explain the current state and the reasons | 2 work, 3 partly, 1 not yet | Finds them and reads what they said into tags and a status. Cannot yet say why they did not book, or whom to take first |
+| 2. Spot the opportunity | Find the new leads that did not book; explain the current state and the reasons | 2 work, 4 partly | Finds them, reads what they said into tags and a status, and orders them in three bands. Cannot yet say why they did not book, and has no strategy for older leads |
 | 3. Set the plan | A follow-up plan: who to contact, how many steps, which channel, when, what to say | 3 partly | A default plan the shop has not confirmed; the agent writes each message, unreviewed |
 | 4. Carry it out | Start the plan and hand it to AI Receptionist to text and call | 4 work, 1 partly | Every message waits for you, the protections are code, delivery is to a simulated customer only |
 | 5. Handle replies and close | AI Receptionist takes replies, quotes, books; hands what it cannot handle to staff, with the conversation | 4 work, 2 partly | Answers, quotes, books and hands off, with a simulated customer or you typing |
 | 6. Report | Report how many entered the flow, replied and booked, and what needs the owner's decision | 3 work, 2 partly | Real shop numbers, what waits for you, and an Ask panel that answers from the data. No summary of its own results, no report |
 | 7. Learn | Record each of Nick's edits and corrections, and follow them next time | 1 works, 2 partly | Records them and reads them when writing a timed message. A change you ask for is saved as a proposal, but accepting it changes nothing yet |
 
-35 features: 16 work, 16 partly, 3 not yet.
+35 features: 16 work, 17 partly, 2 not yet.
 
 ## 1. Get to know the shop
 
@@ -201,17 +203,22 @@ The seven states. A lead has exactly one at any time:
   - Suggestions to the owner from what it learned (for example "answer online-booking leads within the hour"): *missing*; piece 9, review and report, is the nearest plan and is not decided yet
   - Suggestions it applies to its own plan, as proposals the owner accepts: *missing*
 
-### 2.6 Know whom to follow up first · Not yet
+### 2.6 Know whom to follow up first · Partly
 
 - **Goal:** the list is ordered, with a reason on each lead.
 - **Why:** the owner's time is the limit; the best leads should not wait behind weak ones. Priority matters even more later, for filling openings: when a few open times must go to the right customers, the agent has to know whom to offer them to first.
-- **Effect today:** none yet. T4 is being built now: three bands from fixed rules, one line of reason. It only orders the work. Asked today, the Ask panel says a ranking is not built.
+- **Effect today:** new in T4; you have not used it yet. The 43 open leads are sorted into three bands: 2 High, 25 Medium, 14 Low, each with one line of reason ("New: came in 5 hours ago", "Pet and weight on file, 12 days old"). 2 more are outside the ranking and listed first as "Needs you", because their "do not contact" tag waits for your answer. The band only changes the order of the list, of the messages waiting for you and of the agent's own work; it changes no step, timing or wording. Leads older than 30 days are still not ranked.
 - **Capabilities it needs:**
-  - Band rules the owner can change: *missing*
+  - Three bands from fixed rules, no model involved: *has*, new in T4
+  - A reason line per lead, built from the lead's own facts: *has*
+  - A list on the page sorted by band, with "Needs you" on top: *has*
+  - Band rules the owner can change: *partly*; they are in the shop's rules file, not on the page, and every value is a default
+  - Rules backed by evidence: *partly*; the rules on lead age and on pet and weight come from this shop's history, the other four are our judgment and not measured. On today's data no lead matched the two judgment rules for High
+  - Angry, complaining and "do not contact" leads kept outside the ranking, whatever the rules say: *has*
+  - Asking "whom should I follow up first?" in the Ask panel: *has* in code; not tried with a live question
+  - Leads older than 30 days in the ranking: *missing*
   - A different strategy per band and per age of lead, not only an order: *missing*, not in the current plan
   - The same priority used to fill openings (who is offered an open time first): *missing*; filling openings is another task, outside this test version
-  - A reason line per lead: *missing*
-  - A list on the page sorted by band: *missing*
 
 ## 3. Set the plan
 
@@ -473,7 +480,7 @@ Demo only: running conversations against simulated customers is how the test ver
   - Names in a question replaced by lead codes before the model sees it: *has*
   - It can only read: it cannot approve, send, book or change a file: *has*
   - Remembering the earlier questions of the same chat: *missing*; each question stands alone
-  - Whom to follow up first: *missing* until T4
+  - Whom to follow up first: *has* in code since T4; not tried with a live question
 
 ## 7. Learn
 
@@ -523,13 +530,13 @@ Demo only: running conversations against simulated customers is how the test ver
 
 ## What comes next
 
-Planned order: T4 (being built now), then piece 9 if wanted.
+Everything planned so far is built. Piece 9 follows only if wanted.
 
 | To build | Feature it fills | Status |
 |---|---|---|
 | T3: rules for unhappy, angry and complaining customers; an action per tag; a first message for leads with no messages; a price in a timed message | 3.3, 4.3, 5.4, 6.2 | Built today |
 | Piece 8: ask the agent, as the shop owner; a rule change saved as a proposal | 6.5, 7.3 | Built today |
-| T4: lead priority in three bands, with a reason line | 2.6 | Being built now |
+| T4: lead priority in three bands, with a reason line | 2.6 | Built today |
 | Piece 9: review and report | 6.3, 7.3 | Not decided; piece 8 is done, so it can be decided now |
 
 Waiting for you, not for a build:

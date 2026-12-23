@@ -133,4 +133,4 @@ It changes nothing else. `planner.evaluate` does not read it; `priority.order` r
 
 ## Docs
 
-Updated for this piece: `README.md`, `INDEX.md`, `CLAUDE.md` (the flag, `priority.py` in the layout), `docs/plan.md` (1.3, 1.5, 1.10, the T4 row in section 4), `docs/tag-change-plan.md` (T4 marked built), `web/live-agent-notes.md`, `docs/handover/piece-8-handover.md` (the two lines that pointed at T4), and the Chinese twins of all but `CLAUDE.md`. New: this note and its twin.
+Updated for this piece: `README.md`, `INDEX.md`, `CLAUDE.md` (the flag, `priority.py` in the layout, one working rule "Priority"), `docs/plan.md` (1.3, 1.5, 1.10, the T4 row in section 4), `docs/tag-change-plan.md` (T4 marked built), `web/live-agent-notes.md`, `docs/handover/piece-8-handover.md` (the two lines that pointed at T4), and the Chinese twins of all but `CLAUDE.md`. New: this note and its twin.

@@ -133,4 +133,4 @@ lead 上的 `priority` 只用真实数据算：lead 记录、快照里的消息�
 
 ## 文档
 
-这一块更新了：`README.md`、`INDEX.md`、`CLAUDE.md`（新参数、布局里的 `priority.py`）、`docs/plan.md`（1.3、1.5、1.10、第 4 节的 T4 行）、`docs/tag-change-plan.md`（T4 标为已建成）、`web/live-agent-notes.md`、`docs/handover/piece-8-handover.md`（原来指向 T4 的两行），以及除 `CLAUDE.md` 外各自的中文版。新增：本文和它的英文原件。
+这一块更新了：`README.md`、`INDEX.md`、`CLAUDE.md`（新参数、布局里的 `priority.py`、一条 "Priority" 工作规则）、`docs/plan.md`（1.3、1.5、1.10、第 4 节的 T4 行）、`docs/tag-change-plan.md`（T4 标为已建成）、`web/live-agent-notes.md`、`docs/handover/piece-8-handover.md`（原来指向 T4 的两行），以及除 `CLAUDE.md` 外各自的中文版。新增：本文和它的英文原件。
