@@ -261,6 +261,19 @@ Not in the page: the chat's history after a reload, a list of the answered propo
 
 Still the demo's own content: the task's flow chart, steps, wording and Settings, "Passed on to you" on the Dashboard.
 
+## Sim-replies (December 22, 2026): "Booked by the agent"
+
+Search `index.html` for `sim-replies`.
+
+| What | How |
+|---|---|
+| The number "Booked by the agent" on the lead task | `liveBooked()`, next to `liveNums`. It counts the leads in `state.leads` with `shown_state` booked and a `shown_state_origin` that is not `real`: leads a simulated or typed conversation booked. Under the number: the count per origin and "not a real booking", or "Nothing has been sent" at 0. It was a fixed 0 before |
+| The dashboard card's status line | `liveDashCard` adds "N booked in the simulation (…)" when the number is above 0 |
+
+The real numbers beside it (`task.by_state`, the funnel) are not changed: a lead booked in the simulation still counts in its real state there. Clicking the number opens the Done tab filtered to "Booked", as before. No change to `state.json`: the page reads keys that were already there.
+
+Not checked in a browser: the number above 0 (no simulated booking was in the ledger). At 0 the page loads with no script error. Details: `../docs/handover/sim-replies-handover.md`.
+
 ## Preview
 
 `python -m runtime serve` from `growth-agent-runtime/`, then `http://127.0.0.1:8775/`. A `serve` started before a code change still runs the old code (the page is read from disk, the server is not): restart it. From Claude Code: the `growth-agent-web` entry in `../../.claude/launch.json` runs the same command.

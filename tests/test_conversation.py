@@ -343,11 +343,10 @@ class Simulator(Shop):
         plan = planner.evaluate(ctx.monitor, self.led, ctx.content, ctx.tz)
         self.assertEqual(simulator.pick(ctx.monitor, plan, 3), [1, 2, 3])
         people = simulator.assign(self.shop, ctx.con, CATALOG, list(range(1, 21)), ["groomer_1"])
-        counts = {a["key"]: a["count"] for a in simulator.load_attitudes(self.shop)}
-        self.assertEqual(sum(counts.values()), 20)
-        self.assertTrue(all(n >= 2 for n in counts.values()) and len(counts) == 8)
+        kinds = {a["key"] for a in simulator.load_attitudes(self.shop)}
         seen = [p["attitude"] for p in people.values()]
-        self.assertEqual({k: seen.count(k) for k in counts}, counts)
+        self.assertEqual(len(seen), 20)
+        self.assertTrue(set(seen) <= kinds and len(set(seen)) >= 8)                # the mix itself: tests/test_sim_replies.py
         self.assertEqual({p["family"] for p in people.values()}, {"groom", "bath", "nails"})
         self.assertEqual(sum(not p["knows_weight"] for p in people.values()), 1)
         self.assertTrue(any(catalog.near_edge(CATALOG, p["weight_lbs"]) for p in people.values()))

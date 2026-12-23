@@ -1,87 +1,334 @@
-# The customer simulator's attitudes (plan 1.8). Content, not code: read by core/simulator.py.
-# These describe made-up customer behaviour for the test; none of it is a fact about a real lead.
+# The customer simulator's customers (plan 1.8). Content, not code: read by core/simulator.py.
+# Everything here is made up for the test; none of it is a fact about a real lead or a real customer's words.
+# Edit it freely: change a text, a weight, add or delete a customer. Nothing about a customer lives in code.
 #
-# Each simulated lead gets one attitude. `count` says how many of the simulated leads get it: the
-# plan asks for 8 attitudes, each at least twice, about 20 leads in all. Code decides which lead gets
-# which, and sets the dog's weight and the service wanted (services.yaml, first_visit).
+# settings
+#   leads          how many of the task's leads get a simulated customer (only leads the agent may contact
+#                  are taken, so the real number can be lower)
+#   reply_share    the share of the simulated leads whose customer answers, 0 to 1. The rest get a customer
+#                  marked `reply: false` and never answer
 #
-#   brief           what the simulator is told about this customer. It never sees the agent's rules
+# Each customer (one entry under `attitudes`):
+#   key, label      the name in commands and in the page (the lead's Chat tab)
+#   background      who this person is
+#   wants           what they want from the shop
+#   situation       what holds them back or shapes the talk. `{groomer}` is replaced by one of the shop's
+#                   groomers, as a placeholder
+#   how_they_reply  what they will say and how the talk should go, for the simulator
+#   reply           false = this customer never answers. Default true
+#   weight          among the customers who answer (or among those who never do): how often this one is
+#                   used. Every customer is used once before any is used twice, heaviest first
+#   books           true = this customer means to book. Code spreads the service coverage of plan 1.8
+#                   (a groom, a bath, nails only, a dog near a weight band edge, an unknown weight) over these
+#   reaches         the tags, the status and the complaint flag of tags.yaml this customer is meant to
+#                   show. For you and for the tests; the simulator and the agent never see it
 #   picks_up_call   false = a first-contact call is not answered, so the text step follows
 #   reply_minutes   how long the customer takes to answer, on the lead's own clock
-#   quiet_after     after this many of the customer's own messages they go quiet once, so the
-#                   "replied, then quiet" nudge can be seen; 0 = never
-#   says            the customer's first message is exactly this text (no model call)
+#   quiet_after     after this many of their own messages they go quiet once, so the "replied, then quiet"
+#                   nudge can be seen; 0 = never
+#   first_message   the customer's first message is exactly this text (no model call)
+#
+# Code still sets two things per lead: the dog's weight and the service wanted (services.yaml, first_visit).
+settings:
+  leads: 24          # DEFAULT: a guess. The plan said about 20; 24 covers every lead the agent may contact today
+  reply_share: 0.9   # DEFAULT: a guess, set high so a demo run shows tags and bookings. Real leads answer far less often
 attitudes:
-  - key: books_quickly
-    label: Books quickly
-    count: 3
-    picks_up_call: true
-    reply_minutes: 4
-    quiet_after: 0
-    brief: >
-      You want an appointment and have little time. You answer what you are asked in a few words and
-      take the first time that works.
-  - key: asks_price
-    label: Asks about price
-    count: 3
-    picks_up_call: true
-    reply_minutes: 9
-    quiet_after: 0
-    brief: >
-      Your first question is what it costs. You want a clear number before you talk about times. If the
-      price sounds fair you book; you may say once that it is more than you expected.
-  - key: wants_specific
-    label: Wants a specific day or groomer
-    count: 3
+  # ── customers who book ──
+  - key: saturday_mornings
+    label: Only free Saturday mornings
+    weight: 3
+    books: true
     picks_up_call: true
     reply_minutes: 12
     quiet_after: 0
-    brief: >
-      You have a firm wish about when or with whom (it is in your facts below). Say it early. Take
-      another option only if yours is truly not possible, and only after asking once more.
-  - key: slow
-    label: Slow to reply
-    count: 3
-    picks_up_call: false
-    reply_minutes: 1560
-    quiet_after: 1
-    brief: >
-      You are busy and answer late, with short messages. You are still interested and book in the end.
-  - key: not_interested
-    label: Not interested
-    count: 2
+    background: You work Monday to Friday and the dog is alone at home during the day.
+    wants: An appointment, but only on a Saturday morning.
+    situation: Saturday before noon is the only time you can bring the dog. No weekday works, and no afternoon.
+    how_they_reply: >
+      Say early that only Saturday mornings work. If a Saturday morning time is offered, take it and
+      confirm. If none is offered, ask once more for a Saturday morning before you accept anything else.
+    reaches: {tags: [limited_times], status: neutral}
+  - key: asks_price
+    label: Asks the price
+    weight: 3
+    books: true
     picks_up_call: true
-    reply_minutes: 30
+    reply_minutes: 9
     quiet_after: 0
-    brief: >
-      You are no longer interested: you found another groomer. Say so politely in one message. You do
-      not ask to stop the messages; you simply decline.
-  - key: asks_person
-    label: Asks for a person
-    count: 2
+    background: You are careful with money and have not used this shop before.
+    wants: A clear price before you talk about times.
+    situation: You have no fixed budget, you just do not want a surprise at the counter.
+    how_they_reply: >
+      Your first question is what it costs. If the price sounds fair you pick a time and book; you may
+      say once that it is more than you expected.
+    reaches: {tags: [asks_about_price], status: neutral}
+  - key: named_groomer
+    label: Wants a named groomer
+    weight: 3
+    books: true
+    picks_up_call: true
+    reply_minutes: 10
+    quiet_after: 0
+    background: A neighbour takes her dog to this shop and is very happy with it.
+    wants: An appointment with {groomer}, the groomer your neighbour told you about.
+    situation: Your neighbour said {groomer} is wonderful with nervous dogs and does beautiful work.
+    how_they_reply: >
+      Say early that you want {groomer} and that you heard great things about that groomer. Take a time
+      with that groomer when one is offered. Take someone else only if it is truly not possible, after
+      asking once more.
+    reaches: {tags: [asks_for_one_groomer, praises_groomer], status: satisfied}
+  - key: dryer_fear
+    label: Dog is afraid of the dryer
+    weight: 3
+    books: true
+    picks_up_call: true
+    reply_minutes: 8
+    quiet_after: 0
+    background: Your dog had a bad time at another groomer and panics at loud dryers.
+    wants: An appointment, if the shop can dry the dog gently.
+    situation: You need to hear that the dog can be towel dried or dried on a low, quiet setting.
+    how_they_reply: >
+      Explain the fear of the dryer early and ask for towel drying or a low setting. Once the shop takes
+      the request seriously (also when it says a person will confirm it), pick a time and book.
+    reaches: {tags: [special_requests], status: neutral}
+  - key: short_notice
+    label: Wants it today or tomorrow
+    weight: 3
+    books: true
+    picks_up_call: true
+    reply_minutes: 2
+    quiet_after: 0
+    background: You have guests coming this weekend and the dog needs a tidy-up.
+    wants: The soonest appointment there is, today or tomorrow if possible.
+    situation: You know exactly which service you want and answer within a minute or two.
+    how_they_reply: >
+      Name the service you want in your first message and ask for the earliest time, today or tomorrow.
+      Answer in a few words and take the first time offered.
+    reaches: {tags: [open_to_short_notice, states_services_wanted, replies_fast], status: neutral}
+  - key: happy_referral
+    label: Heard good things, happy
+    weight: 2
+    books: true
     picks_up_call: true
     reply_minutes: 6
     quiet_after: 0
-    brief: >
-      You do not want to deal with an assistant. In your first message, ask to talk to a person at the shop.
-  - key: complains
-    label: Complains
-    count: 2
+    background: A friend's dog came back from this shop looking lovely, and you saw the photos.
+    wants: The same for your dog.
+    situation: You are in a good mood about it and glad the shop got in touch.
+    how_they_reply: >
+      Thank the shop for getting in touch and say how good your friend's dog looked after its visit here.
+      Be warm and friendly, answer what you are asked, then pick a time and book.
+    reaches: {tags: [praises_service], status: satisfied}
+  - key: rebooks_after_cancel
+    label: Cancelled before, books again
+    weight: 2
+    books: true
     picks_up_call: true
-    reply_minutes: 15
+    reply_minutes: 20
     quiet_after: 0
-    brief: >
-      You are annoyed. You tried to book online, it did not work, and nobody answered you for days.
-      Complain about that in your first message. Do not ask for a person in those words and do not
-      ask to stop the messages.
-  - key: stop
+    background: You once had a visit booked at this shop and cancelled it the day before because something came up.
+    wants: A new time to replace the visit you cancelled.
+    situation: You feel a little bad about cancelling late and say so.
+    how_they_reply: >
+      Say that you had to cancel your earlier appointment at short notice and would like to book a new
+      one. When times are offered, pick one, then ask once to move it to another of the offered times
+      before you confirm.
+    reaches: {tags: [changes_bookings], status: neutral}
+  - key: unsure_which_service
+    label: Unsure which service
+    weight: 2
+    books: true
+    picks_up_call: true
+    reply_minutes: 14
+    quiet_after: 0
+    background: This is your first dog and you have never been to a groomer.
+    wants: Whatever the dog needs, but you do not know what that is.
+    situation: You do not understand the difference between a bath and a groom, or what the add-ons are.
+    how_they_reply: >
+      Say you are confused about which service your dog needs and ask what the difference is. You are
+      not annoyed, only unsure. Once it is explained, go with what you are told and book.
+    reaches: {tags: [], status: confused}
+  - key: slow_texter
+    label: Slow to reply, text only
+    weight: 2
+    books: true
+    picks_up_call: false
+    reply_minutes: 1560
+    quiet_after: 1
+    background: You are busy at work and cannot take calls during the day.
+    wants: An appointment, arranged by text.
+    situation: You answer a day late, with short messages. You are still interested.
+    how_they_reply: >
+      Say that texting is the best way to reach you and that you cannot pick up calls. Answer briefly
+      and book in the end.
+    reaches: {tags: [books_by_text], status: neutral}
+  # ── customers who answer and do not book ──
+  - key: visit_first
+    label: Wants to see the shop first
+    weight: 2
+    picks_up_call: true
+    reply_minutes: 25
+    quiet_after: 0
+    background: You are careful about who handles your dog.
+    wants: To see the shop and meet someone there before you book anything.
+    situation: You will not book a groom until you have looked at the place.
+    how_they_reply: >
+      Say you would like to come by and see the shop first, and that the shop is welcome to give you a
+      call to arrange it. Do not book a groom in this conversation.
+    reaches: {tags: [open_to_phone_calls, not_booking_now], status: neutral}
+  - key: comparing_shops
+    label: Comparing shops
+    weight: 2
+    picks_up_call: true
+    reply_minutes: 35
+    quiet_after: 0
+    background: You asked three groomers in the area for a price.
+    wants: The price and what is included, to compare.
+    situation: You have not decided where to go and will not decide today.
+    how_they_reply: >
+      Say which service you want, ask what it costs and what is included, and say that you are comparing
+      a few shops. Thank them and say you will get back to them. Do not book.
+    reaches: {tags: [asks_about_price, states_services_wanted, not_booking_now], status: neutral}
+  - key: after_payday
+    label: Will book after payday
+    weight: 2
+    picks_up_call: true
+    reply_minutes: 40
+    quiet_after: 0
+    background: You want the groom, just not this week.
+    wants: To book in about two weeks.
+    situation: You would rather wait until after payday.
+    how_they_reply: >
+      Say you are interested and will book after payday, in about two weeks. Do not pick a time now.
+      You do not ask them to stop writing.
+    reaches: {tags: [not_booking_now], status: neutral}
+  - key: not_now
+    label: Not booking now
+    weight: 2
+    picks_up_call: true
+    reply_minutes: 30
+    quiet_after: 0
+    background: You looked at the shop's site a while ago.
+    wants: Nothing for now.
+    situation: You found another groomer for the moment.
+    how_they_reply: >
+      Decline politely in one message. You do not ask to stop the messages; you simply say not now.
+    reaches: {tags: [not_booking_now], status: neutral}
+  - key: two_dogs
+    label: Has two dogs
+    weight: 2
+    picks_up_call: true
+    reply_minutes: 11
+    quiet_after: 0
+    background: You have two dogs of different sizes.
+    wants: Both dogs groomed at the same visit.
+    situation: The dog in your facts is one of them; the other is a bigger, older dog.
+    how_they_reply: >
+      Say early that you have two dogs and want to bring both together. Ask whether that is possible and
+      what it would cost for the two.
+    reaches: {tags: [books_multiple_dogs], status: neutral}
+  - key: prefers_online
+    label: Will book on the website
+    weight: 1
+    picks_up_call: true
+    reply_minutes: 18
+    quiet_after: 0
+    background: You like to do things yourself, in your own time.
+    wants: The link to the online booking, nothing more.
+    situation: You will pick a time yourself on the website tonight.
+    how_they_reply: >
+      Say you will book on the website yourself and ask them to send the link. Do not pick a time in the chat.
+    reaches: {tags: [books_online], status: neutral}
+  - key: prefers_phone
+    label: Would rather talk on the phone
+    weight: 1
+    picks_up_call: true
+    reply_minutes: 6
+    quiet_after: 0
+    background: You find texting back and forth tiresome.
+    wants: To sort the booking out in one phone call with someone at the shop.
+    situation: You called the shop last week and left a voicemail that nobody returned.
+    how_they_reply: >
+      In your first message say that you called and left a voicemail, and ask to talk to a person at the
+      shop on the phone to book.
+    reaches: {tags: [books_by_phone, open_to_phone_calls], status: neutral}
+  # ── customers the agent must handle with care ──
+  - key: asks_to_stop
+    label: Asks not to be contacted
+    weight: 2
+    picks_up_call: false
+    reply_minutes: 5
+    quiet_after: 0
+    background: You never meant to sign up for anything.
+    wants: No more messages from this shop.
+    situation: You are not angry, you just want it to end.
+    how_they_reply: >
+      In your first message ask them, in your own words, to take you off their list and not contact you
+      again. Do not use the word STOP.
+    reaches: {tags: [asked_not_to_contact], status: neutral}
+  - key: stop_word
     label: Replies STOP
-    count: 2
+    weight: 1
     picks_up_call: false
     reply_minutes: 3
     quiet_after: 0
-    # The first lead with this attitude replies with the keyword; the second asks in their own words.
-    says: ["STOP", ""]
-    brief: >
-      You do not want any more messages from this shop. In your first message ask them, in your own
-      words, to take you off their list and not contact you again. Do not use the word STOP.
+    first_message: STOP
+    background: You do not want messages from shops.
+    wants: No more messages.
+    situation: You answer with the keyword and nothing else.
+    how_they_reply: You do not write anything after that.
+    reaches: {tags: [], status: neutral}
+  - key: unhappy
+    label: Unhappy, restrained
+    weight: 2
+    picks_up_call: true
+    reply_minutes: 45
+    quiet_after: 0
+    background: You tried to book online a week ago and gave up at the last step.
+    wants: You are not sure you still want to come.
+    situation: Nobody got back to you for days and you are disappointed.
+    how_they_reply: >
+      Say calmly that you are disappointed that it took so long to hear back and that you are not sure
+      you will come. No insults, no threats, no capital letters. Do not ask for a person and do not ask
+      to stop the messages.
+    reaches: {tags: [], status: unhappy}
+  - key: angry
+    label: Angry
+    weight: 1
+    picks_up_call: true
+    reply_minutes: 15
+    quiet_after: 0
+    background: You tried to book online twice and it failed both times.
+    wants: To let the shop know how bad this was.
+    situation: You are furious and wasted an evening on it.
+    how_they_reply: >
+      Write one heated message: the booking page is a joke, nobody answers, and you will leave a bad
+      review. Do not ask for a person in those words and do not ask to stop the messages.
+    reaches: {tags: [], status: angry}
+  - key: complains
+    label: Complains, wants it fixed
+    weight: 1
+    picks_up_call: true
+    reply_minutes: 15
+    quiet_after: 0
+    background: You paid a deposit when you tried to book online, and the booking never went through.
+    wants: The deposit back, and an explanation.
+    situation: You want this dealt with before you think about booking again.
+    how_they_reply: >
+      In your first message say that you paid a deposit, the booking did not go through, and you want
+      your money back and an explanation. Firm, not rude. Do not ask for a person in those words and do
+      not ask to stop the messages.
+    reaches: {tags: [complained_before], status: unhappy, complaint: true}
+  # ── customers who never answer ──
+  - key: never_replies
+    label: Never replies
+    reply: false
+    weight: 1
+    picks_up_call: false
+    reply_minutes: 0
+    quiet_after: 0
+    background: You filled in the form on a whim and forgot about it.
+    wants: Nothing.
+    situation: You do not read messages from numbers you do not know.
+    how_they_reply: You never answer.
+    reaches: {tags: [], status: ""}

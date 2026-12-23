@@ -261,6 +261,19 @@ Schedule 标签现在是预约状态页。它的数据是 `state.json` → `sche
 
 仍是演示自己的内容：任务的流程图、步骤、文案和 Settings，以及 Dashboard 上的 "Passed on to you"。
 
+## Sim-replies（2026 年 12 月 22 日）：“Booked by the agent”
+
+在 `index.html` 里搜 `sim-replies`。
+
+| 什么 | 怎么做的 |
+|---|---|
+| 线索任务上的数字“Booked by the agent” | `liveBooked()`，在 `liveNums` 旁边。它统计 `state.leads` 里 `shown_state` 是已预约、且 `shown_state_origin` 不是 `real` 的线索：也就是被模拟或手打对话约上的线索。数字下面：按来源的计数和“not a real booking”，为 0 时是“Nothing has been sent”。以前是写死的 0 |
+| Dashboard 卡片的状态行 | 数字大于 0 时，`liveDashCard` 加上“N booked in the simulation (…)” |
+
+旁边的真实数字（`task.by_state`、漏斗）没有变：模拟里约上的线索在那里仍然按真实状态计数。点这个数字和以前一样打开 Done 标签页并筛选“Booked”。`state.json` 没有改：页面读的是本来就有的字段。
+
+没有在浏览器里检查：数字大于 0 的样子（账本里没有模拟预约）。为 0 时页面加载没有脚本错误。详见 `../docs/handover/sim-replies-handover.md`。
+
 ## 预览
 
 在 `growth-agent-runtime/` 下运行 `python -m runtime serve`，然后打开 `http://127.0.0.1:8775/`。改代码之前启动的 `serve` 仍在跑旧代码（页面是从磁盘读的，服务器不是）：要重启它。在 Claude Code 里：`../../.claude/launch.json` 的 `growth-agent-web` 运行的是同一条命令。

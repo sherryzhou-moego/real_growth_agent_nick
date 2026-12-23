@@ -5,9 +5,11 @@ and the messages delivered to it, never the Growth Agent's rules, notes or memor
 the Growth Agent write is a row of origin `simulated` in the ledger.
 
   pick          about 20 of the task's leads that have a step to take, spread over starting states and sources
-  personas      the attitude (shops/<shop>/attitudes.yaml), and two things only the customer knows: the dog's
-                weight and the service wanted. Code sets them from the pet record and the first-visit mix
-                (services.yaml), so that every attitude and every service family is covered
+  personas      the customer (shops/<shop>/attitudes.yaml: background, wants, situation, how they reply,
+                whether they reply at all, a weight), and two things only the customer knows: the dog's
+                weight and the service wanted. Code sets those two from the pet record and the first-visit
+                mix (services.yaml). Everything else about a customer is in the yaml file, none of it here.
+                `settings.reply_share` of that file decides how many of the simulated leads answer
   play          one lead on its own clock: the next step becomes due, the draft waits for approval (or
                 `--auto-approve` approves it for the simulation), it is delivered, the customer answers,
                 the conversation runs (core/conversation.py) until it ends
@@ -29,7 +31,9 @@ from core import apikey, approval, catalog as shop_catalog, conversation, guardr
 from core.shop import Shop
 
 CALL = "simulator"
-LEADS = 20                  # plan 1.8: about 20 simulated leads
+LEADS = 20                  # plan 1.8: about 20 simulated leads; the shop's attitudes.yaml (settings.leads) overrides it
+REPLY_SHARE = 1.0           # used only when attitudes.yaml has no settings.reply_share
+PARTS = (("background", ""), ("wants", "What you want: "), ("situation", "Your situation: "), ("how_they_reply", "How you reply: "))
 SEED = 7                    # the same leads and personas on every run of one snapshot
 MAX_ROUNDS = 14             # steps of `play` for one lead in one run: a backstop against a loop
 MAX_CHARS = 500
@@ -65,14 +69,71 @@ SCHEMA = {
 
 
 # ── attitudes and personas ──
-def load_attitudes(shop: Shop) -> list:
+def _file(shop: Shop) -> dict:
     path = shop.folder / FILE_NAME
     if not path.is_file():
         raise SystemExit(f"Missing shop content: {path}")
-    out = (yaml.safe_load(path.read_text()) or {}).get("attitudes") or []
-    if not out or any(not a.get("key") or not a.get("brief") for a in out):
-        raise SystemExit(f"{path} is not usable: every attitude needs a key and a brief")
+    return yaml.safe_load(path.read_text()) or {}
+
+
+def brief_of(attitude: dict) -> str:
+    """What the simulator is told about this customer: the plain fields of the file, in one text. An
+    older file's `brief` is used as it is."""
+    if attitude.get("brief"):
+        return " ".join(str(attitude["brief"]).split())
+    return " ".join(lead + " ".join(str(attitude[k]).split()) for k, lead in PARTS if attitude.get(k))
+
+
+def load_attitudes(shop: Shop) -> list:
+    out = _file(shop).get("attitudes") or []
+    if not out or any(not a.get("key") or not brief_of(a) for a in out):
+        raise SystemExit(f"{shop.folder / FILE_NAME} is not usable: every customer needs a key and a description "
+                         f"(background, wants, situation, how_they_reply)")
     return out
+
+
+def load_settings(shop: Shop) -> dict:
+    """{"leads", "reply_share"} from the file's `settings`, with the defaults above for what is missing."""
+    raw = _file(shop).get("settings") or {}
+    try:
+        share = min(1.0, max(0.0, float(raw.get("reply_share", REPLY_SHARE))))
+        count = max(1, int(raw.get("leads", LEADS)))
+    except (TypeError, ValueError):
+        raise SystemExit(f"{shop.folder / FILE_NAME}: settings.leads must be a whole number and settings.reply_share a number from 0 to 1")
+    return {"leads": count, "reply_share": share}
+
+
+def _weight(attitude: dict) -> float:
+    try:
+        return max(0.0, float(attitude.get("weight", attitude.get("count", 1))))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def spread(kinds: list, n: int) -> list:
+    """n customers drawn from `kinds` by weight, with no chance in it: every kind once before any twice
+    (the heaviest first when n is smaller than the list), the rest by weight. File order is kept."""
+    kinds = [a for a in kinds if _weight(a) > 0]
+    if not kinds or n <= 0:
+        return []
+    ranked = sorted(range(len(kinds)), key=lambda i: (-_weight(kinds[i]), i))
+    if n <= len(kinds):
+        return [kinds[i] for i in sorted(ranked[:n])]
+    total, extra = sum(_weight(a) for a in kinds), n - len(kinds)
+    shares = [extra * _weight(a) / total for a in kinds]
+    counts = [1 + int(x) for x in shares]
+    for i in sorted(range(len(kinds)), key=lambda i: (-(shares[i] - int(shares[i])), ranked.index(i)))[:n - sum(counts)]:
+        counts[i] += 1
+    return [a for a, c in zip(kinds, counts) for _ in range(c)]
+
+
+def deck(attitudes: list, n: int, reply_share: float) -> list:
+    """Which customer each of n simulated leads gets: `reply_share` of them one who answers, the rest one
+    marked `reply: false`. With no silent customer in the file everybody answers, and the other way round."""
+    talkers = [a for a in attitudes if a.get("reply", True)]
+    silent = [a for a in attitudes if not a.get("reply", True)]
+    quiet = 0 if not silent else n if not talkers else min(n, int(n * (1 - reply_share) + 0.5))
+    return spread(talkers, n - quiet) + spread(silent, quiet)
 
 
 def pick(monitor: dict, plan: dict, count=LEADS) -> list:
@@ -128,21 +189,25 @@ def persona(rng, catalog, attitude: dict, pet, nth: int, groomers=()) -> dict:
         allowed = {a["key"]: a["name"] for a in shop_catalog.addons_for(catalog, family, tier)}
         top = {k: v for k, v in ((first.get("top_addons") or {}).get(family) or {}).items() if k in allowed}
         addon = allowed.get(_draw(rng, top), "")
-    says = (attitude.get("says") or [])
-    wish = ""
-    if attitude["key"] == "wants_specific":
-        wish = (f"You want {{{groomers[nth % len(groomers)]}}} to do it (write the name exactly like that, in braces)."
-                if groomers and nth % 2 else "You can only come on a Saturday.")
-    return {"attitude": attitude["key"], "label": attitude.get("label") or attitude["key"], "brief": " ".join(attitude["brief"].split()),
+    says = attitude.get("says") or []                       # an older file: one first message per lead with this attitude
+    first = str(attitude.get("first_message") or (says[nth] if nth < len(says) else "") or "")
+    brief, wish = brief_of(attitude), ""
+    if "{groomer}" in brief:                                 # the file names "a groomer"; code picks which, as a placeholder
+        who = groomers[nth % len(groomers)] if groomers else ""
+        brief = brief.replace("{groomer}", "{" + who + "}" if who else "one particular groomer")
+        wish = f"When you name the groomer, write {{{who}}} exactly like that, in braces." if who else ""
+    return {"attitude": attitude["key"], "label": attitude.get("label") or attitude["key"], "brief": brief,
+            "replies": bool(attitude.get("reply", True)), "books": bool(attitude.get("books", False)),
             "picks_up_call": bool(attitude.get("picks_up_call", True)), "reply_minutes": int(attitude.get("reply_minutes") or 5),
-            "quiet_after": int(attitude.get("quiet_after") or 0), "says": says[nth] if nth < len(says) else "",
+            "quiet_after": int(attitude.get("quiet_after") or 0), "says": first,
             "weight_lbs": weight, "knows_weight": True, "family": family, "addon": addon, "breed": breed[:60], "wish": wish}
 
 
 def cover(catalog, people: list):
     """Service coverage (plan 1.8): at least one groom, one bath, one nails-only, one dog near a band
-    edge and one owner who does not know the weight. Set on the customers who talk about the service."""
-    talkers = [p for p in people if p["attitude"] in ("books_quickly", "asks_price", "wants_specific", "slow")]
+    edge and one owner who does not know the weight. Set on the customers who mean to book (`books` in
+    the shop's attitudes.yaml), so the change is seen in a conversation that gets to the service."""
+    talkers = [p for p in people if p.get("books")]
     edges = [t["max_lbs"] for t in catalog.tiers if t.get("max_lbs") is not None]
     changes = [{"family": "groom"}, {"family": "bath"}, {"family": "nails", "addon": ""},
                {"family": "groom", "weight_lbs": (edges[0] - 1) if edges else None}, {"knows_weight": False}]
@@ -151,15 +216,14 @@ def cover(catalog, people: list):
 
 
 def assign(shop: Shop, con: sqlite3.Connection, catalog, ids: list, groomers=(), seed=SEED) -> dict:
-    """{customer_id: persona}. Coverage decides the mix: every attitude as often as its `count`."""
+    """{customer_id: persona}. The file decides the mix: `settings.reply_share` of the leads get a
+    customer who answers, each kind by its `weight`; which lead gets which is a seeded shuffle."""
     rng = random.Random(seed)
-    deck = [a for a in load_attitudes(shop) for _ in range(int(a.get("count") or 2))]
-    while len(deck) < len(ids):
-        deck += deck
+    cards = deck(load_attitudes(shop), len(ids), load_settings(shop)["reply_share"])
     order = list(ids)
     rng.shuffle(order)
     seen, people = Counter(), []
-    for cid, attitude in zip(order, deck):
+    for cid, attitude in zip(order, cards):
         try:
             pet = con.execute("SELECT breed, weight FROM pets WHERE customer_id = ? AND (status = 1 OR status IS NULL) ORDER BY id",
                               (cid,)).fetchone()
@@ -208,6 +272,8 @@ def customer_message(ctx, cid) -> str:
     p = json.loads(talk["persona"])
     rows = ctx.led.conversation(cid)
     mine = sum(1 for r in rows if r["sender"] == "customer")
+    if not p.get("replies", True):
+        return ""                                # a customer who never answers (attitudes.yaml, `reply: false`): no call
     if mine == 0 and p.get("says"):
         return p["says"]
     if p["quiet_after"] and mine == p["quiet_after"] and not talk["silences"]:
@@ -418,7 +484,22 @@ def reset(shop: Shop) -> int:
     return 0
 
 
-def people_of(ctx, count=LEADS) -> tuple:
+def aims(shop: Shop, people: dict) -> str:
+    """One line: how many tags and statuses of the shop's tag list the customers of this run are meant to
+    show (`reaches` in attitudes.yaml). What the tagger really gives is seen only after a run."""
+    from core import tags as shop_tags
+    used = {p["attitude"] for p in people.values()}
+    reach = [a.get("reaches") or {} for a in load_attitudes(shop) if a["key"] in used]
+    tag_list = shop_tags.load_list(shop)
+    listed = {t["key"] for t in (tag_list or {}).get("tags") or []}
+    want = {t for r in reach for t in r.get("tags") or []}
+    statuses = {r.get("status") for r in reach if r.get("status")}
+    return (f"meant to show: {len(want & listed)} of the {len(listed)} tags in the tag list, {len(statuses)} statuses"
+            f"{', the complaint flag' if any(r.get('complaint') for r in reach) else ''}"
+            f"{'' if want <= listed else f'; {len(want - listed)} named tags are not in the tag list'}")
+
+
+def people_of(ctx, count=None) -> tuple:
     """({customer_id: persona}, new). The simulated customers a run stored; when none is stored yet they
     are picked now (`new` is True) and the caller stores them. Typed conversations have no persona."""
     people = {t["customer_id"]: json.loads(t["persona"]) for t in ctx.led.talks() if t["persona"]}
@@ -428,6 +509,7 @@ def people_of(ctx, count=LEADS) -> tuple:
     staff = conversation.groomer_names(ctx.inp)
     groomers = [staff[sid] for sid in sorted(ctx.inp.staff) if ctx.inp.staff[sid]["active"]
                 and ctx.inp.staff[sid]["role"] in ctx.catalog.roles_for("groom")]
+    count = count or load_settings(ctx.shop)["leads"]
     return assign(ctx.shop, ctx.con, ctx.catalog, pick(ctx.monitor, plan, count), groomers), True
 
 
@@ -443,7 +525,7 @@ def answer(ctx, cid) -> str:
     return play(ctx, cid)
 
 
-def run(shop: Shop, auto_approve=False, limit=None, attitude=None, dry_run=False, client=None, count=LEADS, follow=True) -> int:
+def run(shop: Shop, auto_approve=False, limit=None, attitude=None, dry_run=False, client=None, count=None, follow=True) -> int:
     """`simulate`. Counts only: no name and no message text is printed."""
     from core import state
     after = (lambda: state.write_state(shop, rebuild_leads=False)) if follow and not dry_run else None
@@ -456,7 +538,12 @@ def run(shop: Shop, auto_approve=False, limit=None, attitude=None, dry_run=False
             in_task = sum(1 for x in ctx.monitor["leads"] if x.get("in_task", x.get("worked")))
             print(f"Simulated leads: {len(ids)} of {in_task} in the task"
                   f"{'' if new else ' (picked by an earlier run)'}")
+            answer_n = sum(1 for p in people.values() if p.get("replies", True))
+            print(f"  customers who answer: {answer_n}; who never answer: {len(people) - answer_n}"
+                  f"  (reply share in {FILE_NAME}: {load_settings(shop)['reply_share']:g}); who mean to book: "
+                  f"{sum(1 for p in people.values() if p.get('books'))}")
             print(f"  by attitude: {_line(Counter(p['attitude'] for p in people.values()))}")
+            print(f"  {aims(shop, people)}")
             print(f"  by service wanted: {_line(Counter(p['family'] for p in people.values()))}; "
                   f"weight not known to the owner: {sum(not p['knows_weight'] for p in people.values())}")
             print(f"  by starting state: {_line(Counter(ctx.lead(c)['state'] for c in ids))}; "

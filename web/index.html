@@ -3707,7 +3707,15 @@
     const t = LIVE.state ? LIVE.state.task : { by_state: {}, state_labels: {} }, closed = t.closed_by_state || {};
     return [...LIVE_NUMS.map(([id, ico, sub]) => [id, t.state_labels[id] || id, t.by_state[id] || 0, ico, sub]),
       ...LIVE_CLOSED_NUMS.filter(([id]) => closed[id]).map(([id, ico, sub]) => [id, t.state_labels[id] || id, closed[id], ico, sub]),
-      ['won', 'Booked by the agent', 0, 'booked', 'Nothing has been sent']];
+      ['won', 'Booked by the agent', liveBooked().n, 'booked', liveBooked().say]];
+  }
+  // sim-replies: leads a simulated or typed conversation booked (shown_state booked, never a real booking: a lead with a
+  // real appointment is not in the task). The number is marked with its origin and stays out of the real counts beside it.
+  function liveBooked() {
+    const by = {};
+    ((LIVE.state && LIVE.state.leads) || []).filter(l => l.shown_state === 'booked' && l.shown_state_origin !== 'real').forEach(l => { by[l.shown_state_origin] = (by[l.shown_state_origin] || 0) + 1; });
+    const n = Object.values(by).reduce((a, b) => a + b, 0);
+    return { n, say: n ? `${Object.keys(by).sort().map(o => `${by[o]} ${o}`).join(' · ')} · not a real booking` : 'Nothing has been sent' };
   }
   // 03-live-agent (piece T1): the channel table under the task's numbers. Leads and bookings per source, computed by code
   // from the snapshot (state.funnel.channels, real rows only). Counts and rates only: no lead is named here.
@@ -3741,7 +3749,7 @@
             <div class="ds-bar" aria-hidden="true">${segs.map(([k, n]) => `<i class="${k}" style="flex-grow:${n}"></i>`).join('')}</div>
             <div class="ds-key">${segs.map(([k, n, word]) => `<span><i class="${k}"></i><b>${n}</b> ${word}</span>`).join('') || '<span>No open leads</span>'}</div>
           </div>
-          <div class="ds-now"><i class="dot none"></i><span>Not booked, last ${t.work_window_days} days · ${liveNeedsOpen() ? `${liveNeedsOpen()} draft${liveNeedsOpen() === 1 ? '' : 's'} waiting for your approval · ` : ''}${(st.simulated.approval || {}).approved ? `${st.simulated.approval.approved} approved, not delivered · ` : ''}nothing has been sent</span></div>
+          <div class="ds-now"><i class="dot none"></i><span>Not booked, last ${t.work_window_days} days · ${liveNeedsOpen() ? `${liveNeedsOpen()} draft${liveNeedsOpen() === 1 ? '' : 's'} waiting for your approval · ` : ''}${(st.simulated.approval || {}).approved ? `${st.simulated.approval.approved} approved, not delivered · ` : ''}${liveBooked().n ? `${liveBooked().n} booked in the simulation (${liveBooked().say}) · ` : ''}nothing has been sent</span></div>
         </div>
       </div>
     `;
