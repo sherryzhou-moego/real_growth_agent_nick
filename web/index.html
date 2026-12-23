@@ -3475,7 +3475,44 @@
           <span class="la-btns"><button class="btn btn-secondary btn-sm" data-lklog="1" type="button">${log ? 'Hide the log' : 'Show what went to the model'}</button></span>
           ${log ? (log.failed ? '<span class="la-err">The log could not be read.</span>' : log.calls.length ? `${log.calls.map(call).join('')}${log.system ? `<details class="lk-call"><summary>The instructions every one of these calls starts with (knowledge, then the shop’s content)</summary>${pre(log.system)}</details>` : ''}` : '<span class="la-hint">No call has been made yet.</span>') : ''}
         </div>
+      </section>${liveResetCard()}`;
+  }
+  /* ── 03-live-agent (reset button): the simulation back to its start, to run a demo again. POST /api/simulation/reset {}
+     is the same code as `python -m runtime simulate --reset` (core/simulator.py reset_counts → Ledger.reset_simulated).
+     No model call. The first click only asks; "Yes, reset" sends. The answer holds counts only. */
+  const LIVE_RESET = { ask: false, busy: false, note: null };
+  function liveResetCard() {
+    const r = LIVE_RESET, off = r.busy ? ' disabled' : '';
+    return `
+      <section class="panel">
+        <div class="sec-divider">Settings · Simulation</div>
+        <div class="lm-empty la">
+          <span><b>Reset the simulation</b> puts the demo back to its start. No model call, no cost.</span>
+          ${r.ask ? `
+          <span role="alert"><b>Reset the simulated part?</b> Removed: simulated and typed conversations, test bookings, and the tags, statuses and events that came from them. Kept: your approvals, edits, rejections and comments on drafts, tags from real history, the tag list, your feedback, and the model log. This cannot be undone.</span>
+          <span class="la-btns">
+            <button class="btn btn-primary btn-sm" data-lrdo="yes" type="button"${off}>${r.busy ? 'Resetting…' : 'Yes, reset'}</button>
+            <button class="btn btn-secondary btn-sm" data-lrdo="cancel" type="button"${off}>Cancel</button>
+          </span>` : `
+          <span class="la-btns"><button class="btn btn-secondary btn-sm la-btn-no" data-lrdo="ask" type="button">Reset the simulation</button></span>`}
+          ${r.note ? `<span class="${r.note.bad ? 'la-err' : 'la-hint'}" role="status">${esc(r.note.text)}</span>` : ''}
+        </div>
       </section>`;
+  }
+  async function liveReset(what) {
+    const r = LIVE_RESET;
+    if (r.busy) return;
+    if (what !== 'yes') { r.ask = what === 'ask'; r.note = null; render(); liveActSync(); return; }
+    r.busy = true; render(); liveActSync();
+    const a = await liveJson('/api/simulation/reset', {});
+    r.busy = false; r.ask = false;
+    if (a && a.ok) {
+      const n = a.removed || {}, s = (k, one) => `${n[k] || 0} ${one}${(n[k] || 0) === 1 ? '' : 's'}`;
+      r.note = { bad: false, text: `Reset done. Removed: ${s('conversations', 'conversation')} (${s('conversation_messages', 'message')}), ${s('bookings', 'booking')}, ${s('lead_tags', 'tag')}. Kept: ${a.kept_user_actions || 0} of your own actions on drafts.` };
+      LIVE.act = null; LIVE.flash = null; LIVE.chat.note = null;
+      await liveFetch();
+    } else r.note = { bad: true, text: (a && a.error) || 'The server did not answer. Nothing was reset.' };
+    render(); liveActSync();
   }
   // Dashboard "Needs you": the drafts waiting for the user, each with its four actions; under them, the drafts waiting for a rewrite.
   const liveWaits = q => !q.awaiting_rewrite && !(q.blocked || []).length;
@@ -9611,6 +9648,7 @@
     if (hit('[data-lawriteall]')) { liveWriteAll(); return; }
     if ((t = hit('[data-lkdo]'))) { liveKeyPost(t.dataset.lkdo); return; }
     if (hit('[data-lklog]')) { liveLogToggle(); return; }
+    if ((t = hit('[data-lrdo]'))) { liveReset(t.dataset.lrdo); return; }      // 03-live-agent (reset button)
     // 03-live-agent (piece 4): the Schedule page. Pick an open time, confirm it as a test booking, or cancel a booking.
     if ((t = hit('[data-lspick]'))) { const [sid, day, m] = t.dataset.lspick.split(':'); LIVE.sched.pick = { staff_id: Number(sid), day, min: Number(m) }; LIVE.sched.note = null; render(); const c = document.getElementById('lsConfirm'); if (c) c.scrollIntoView({ block: 'nearest' }); return; }
     if (hit('[data-lsunpick]')) { LIVE.sched.pick = null; render(); return; }

@@ -170,7 +170,17 @@ Schedule 标签现在是预约状态页。它的数据是 `state.json` → `sche
 
 `LIVE` 不是全局变量：在浏览器控制台里请改读 `/api/state`。在这一块之前启动的 `serve` 不发送 `chat`；这时页面显示空对话，重启服务器后恢复。
 
-不在页面里的：重置模拟（`python -m runtime simulate --reset`）、选择哪些线索被模拟，以及模拟客户除态度之外的人设。
+不在页面里的：选择哪些线索被模拟，以及模拟客户除态度之外的人设。重置模拟从有了重置按钮起就在页面里了（见下）。
+
+## 重置按钮（2026 年 12 月 22 日）
+
+"Reset the simulation"是 Memory 页面上的"Settings · Simulation"卡片，在 API key 卡片下面：`liveResetCard()`，加在 `liveSettings()` 的末尾。在 `index.html` 里搜 `reset button`（2 处标记）。新增一个请求：`POST /api/simulation/reset`，请求体 `{}`（`core/serve.py` → `simulator.reset_counts`，和 `simulate --reset` 是同一段代码；见 `../docs/handover/reset-button-handover.md`）。不调用模型。
+
+| 内容 | 做法 |
+|---|---|
+| 状态 | `LIVE_RESET = { ask, busy, note }`，在 `liveResetCard` 旁边 |
+| 确认 | 第一次点击（`data-lrdo="ask"`）只显示一句话，说明清掉什么、保留什么，以及"Yes, reset"（`data-lrdo="yes"`）和"Cancel"（`data-lrdo="cancel"`）。它画在卡片里，不是浏览器弹窗 |
+| 发送 | `liveReset('yes')` 发出请求，关掉正在进行的草稿操作和聊天提示，调用 `liveFetch()`，然后显示返回的数量：清掉的对话、消息、预约、标签，以及保留的你自己的操作 |
 
 ## T1（2026 年 12 月 22 日）：任务上的渠道表
 

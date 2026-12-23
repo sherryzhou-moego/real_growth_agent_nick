@@ -37,6 +37,7 @@
 | `docs/handover/piece-t3-handover.md` | 要改状态、投诉标记或标签规则让 agent 做什么、被扣下的回复、"Needs you" 里的"不要联系"确认、定时消息里的价格，或没有消息的 lead 的第一条消息（T3）时读这篇；开始做给 lead 排序的 T4 时也读。 |
 | `docs/handover/piece-t4-handover.md` | 要改 lead 怎么排序时读：档位、`rules.yaml` 的 `priority:` 一节、理由那一句、哪些 lead 不参加排序、`plan` 和 `write` 的处理顺序，或页面和 Ask 面板里的档位（T4）。 |
 | `docs/handover/piece-8-handover.md` | 要改 Ask 面板时读：它的读取工具、Ask 调用收到的内容、对答案里数字的检查、提案以及接受提案后的效果、三个 Ask 接口或页面里的聊天（第 8 块）；或者要开始第 T4 块（线索优先级）或第 9 块（回顾和报告）时读。 |
+| `docs/handover/reset-button-handover.md` | 要改页面上怎么重置模拟时读：“Reset the simulation”按钮、它的接口 `POST /api/simulation/reset`，或重置后报告的数量。 |
 | `docs/handover/lead-definition-finding.md` | 需要了解“线索”和“已预约”是怎么定义出来、怎么和演示页数字对上的这段经过时读；现行定义在 `growth-agent-runtime/core/leads.py` 的开头。 |
 | `docs/handover/services-research-handover.md` | 只需要服务调研的简短版（行过滤条件、陷阱、关键数量），不想打开完整的 `growth-agent-runtime/docs/services-research.md` 时读。 |
 | **`knowledge/`：agent 知道的、不属于某一家店的知识** | |

@@ -170,7 +170,17 @@ A real lead's drawer has two tabs, Overview and Chat. The data comes with `GET /
 
 `LIVE` is not a global: from the browser console read `/api/state` instead. A `serve` started before this piece sends no `chat`; the page then shows an empty conversation until the server is restarted.
 
-Not in the page: resetting the simulation (`python -m runtime simulate --reset`), choosing which leads are simulated, and the simulated customer's persona beyond its attitude.
+Not in the page: choosing which leads are simulated, and the simulated customer's persona beyond its attitude. Resetting the simulation is in the page since the reset button (below).
+
+## Reset button (December 22, 2026)
+
+"Reset the simulation" is the card "Settings · Simulation" on the Memory page, under the API key card: `liveResetCard()`, added at the end of `liveSettings()`. Search `index.html` for `reset button` (2 marked places). One new request: `POST /api/simulation/reset` with body `{}` (`core/serve.py` → `simulator.reset_counts`, the same code as `simulate --reset`; see `../docs/handover/reset-button-handover.md`). No model call.
+
+| What | How |
+|---|---|
+| State | `LIVE_RESET = { ask, busy, note }`, beside `liveResetCard` |
+| Confirmation | The first click (`data-lrdo="ask"`) only shows the sentence that says what is removed and what is kept, with "Yes, reset" (`data-lrdo="yes"`) and "Cancel" (`data-lrdo="cancel"`). It is drawn in the card, not a browser dialog |
+| Sending | `liveReset('yes')` posts, clears an open draft action and the chat note, calls `liveFetch()`, then shows counts from the answer: conversations, messages, bookings, tags removed, and the user's own actions kept |
 
 ## Piece T1 (December 22, 2026): the channel table on the task
 

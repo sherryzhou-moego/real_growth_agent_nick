@@ -388,15 +388,27 @@ def _calls(led, since_id) -> list:
     return [tuple(r) for r in rows]
 
 
-def reset(shop: Shop) -> int:
+RESET_TABLES = ("conversations", "conversation_messages", "bookings", "lead_tags", "lead_events", "timed_messages", "message_actions")
+
+
+def reset_counts(shop: Shop) -> dict:
+    """Put the simulation back to its start (Ledger.reset_simulated) and say what went, counts only.
+    The one reset: `simulate --reset` and the page's button (POST /api/simulation/reset) both call this.
+    No model is reached. {"before", "after", "removed": {table: rows}, "kept_user_actions", "statuses"}."""
     with ledger.session(shop) as led:
-        count = lambda: {t: led.con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in
-                         ("conversations", "conversation_messages", "bookings", "lead_events", "timed_messages", "message_actions")}
+        count = lambda: {t: led.con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in RESET_TABLES}
         before = count()
         user = led.con.execute("SELECT COUNT(*) FROM message_actions WHERE actor = ?", (ledger.ACTOR_USER,)).fetchone()[0]
         led.reset_simulated()
         after = count()
         statuses = Counter(m["status"] for m in led.messages())
+    return {"before": before, "after": after, "removed": {t: before[t] - after[t] for t in before},
+            "kept_user_actions": user, "statuses": dict(statuses)}
+
+
+def reset(shop: Shop) -> int:
+    done = reset_counts(shop)
+    before, after, user, statuses = done["before"], done["after"], done["kept_user_actions"], Counter(done["statuses"])
     print(f"Reset, {shop.slug}. The simulation is back at its start; nothing you did was removed.")
     for table in before:
         print(f"  {table}: {before[table]} -> {after[table]}")

@@ -34,6 +34,10 @@ Bound to 127.0.0.1 and nothing else. It serves the files in web/ and these endpo
                                         cannot act: the only rows it writes are the model log and a proposal
     POST /api/proposals/<id>/accept     the user's answer to a proposal. Body: {}. It records the answer and changes
     POST /api/proposals/<id>/decline    nothing else: no rules file, no playbook, no tag list, no guardrail
+    POST /api/simulation/reset          the page's "Reset the simulation" button: the same code as `simulate --reset`
+                                        (core/simulator.py reset_counts → Ledger.reset_simulated). Body: {}. Simulated
+                                        and typed conversations, bookings and tags go; what the user did stays. The
+                                        answer holds counts only. No model is reached
 
 A write is answered only when all of these hold (`_write_ok`):
   - the Host header is this server's own address (the same check as every GET);
@@ -52,7 +56,7 @@ import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from core import apikey, approval, ask, bookings, chat, model, tags, writer
+from core import apikey, approval, ask, bookings, chat, model, simulator, tags, writer
 from core.shop import ROOT, Shop
 from core.state import state_path, write_state
 
@@ -71,6 +75,7 @@ _BOOKING_CANCEL = re.compile(r"^/api/bookings/([1-9]\d{0,11})/cancel$")
 _LEAD_CHAT = re.compile(r"^/api/leads/c([1-9]\d{0,15})/(say|hand-back|advance|clear-status|confirm-stop|not-a-stop|"
                         r"approve-reply|edit-reply|reject-reply)$")
 _ASK = "/api/ask"                                   # piece 8
+_RESET = "/api/simulation/reset"                    # the page's reset button; the same code as `simulate --reset`
 _PROPOSAL = re.compile(r"^/api/proposals/([1-9]\d{0,11})/(accept|decline)$")
 
 
@@ -145,7 +150,7 @@ class Handler(SimpleHTTPRequestHandler):
         key = path in (_KEY, _KEY + "/test", _KEY + "/remove")
         talk = _LEAD_CHAT.match(path)
         proposal = _PROPOSAL.match(path)
-        if not found and not cancel and not write and not key and not talk and not proposal and path not in (_BOOKINGS, _ASK):
+        if not found and not cancel and not write and not key and not talk and not proposal and path not in (_BOOKINGS, _ASK, _RESET):
             return self._refuse(404, "not_found", "No such endpoint")
         try:
             length = int(self.headers.get("Content-Length") or "")
@@ -159,6 +164,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._refuse(400, "bad_json", "The request is not valid JSON")
         if key:
             return self._key(path, body)
+        if path == _RESET:
+            return self._reset(body)
         if write:
             return self._write(int(write.group(1)), body)
         if talk:
@@ -249,6 +256,15 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, answer)
         except ask.Refused as err:
             return self._refuse(err.status, err.why, err.message, err.detail)
+
+    # ── the reset button: the simulation back to its start. Local rows only; no model, nobody contacted ──
+    def _reset(self, body):
+        """Exactly `simulate --reset`: simulator.reset_counts, which calls Ledger.reset_simulated through
+        ledger.session. What the user did is never removed. The answer is counts only."""
+        if body != {}:
+            return self._refuse(400, "bad_fields", "This takes no fields")
+        done = simulator.reset_counts(self.shop)
+        return self._json(200, {"ok": True, "removed": done["removed"], "kept_user_actions": done["kept_user_actions"]})
 
     # ── bookings (piece 4): local rows only, origin typed; nothing is written to MoeGo ──
     def _booking(self, body, cancel_id):
