@@ -47,7 +47,16 @@ Bound to 127.0.0.1 and nothing else. It serves the files in web/ and these endpo
     POST /api/simulation/reset          the page's "Reset the simulation" button: the same code as `simulate --reset`
                                         (core/simulator.py reset_counts → Ledger.reset_simulated). Body: {}. Simulated
                                         and typed conversations, bookings and tags go; what the user did stays. The
-                                        answer holds counts only. No model is reached
+                                        answer holds counts only. No model is reached. Refused (409 `busy`) while a
+                                        simulated conversation waits or runs
+    GET  /api/simulation/auto-run       core/autorun.py: {"on", "runs": {lead id: {"state", "why", "message", "result",
+                                        "outcome"}}, "active"}. `on` is the user's switch "Run the simulated conversation
+                                        when I approve a message" (data/<shop>/page-settings.json, local; on by default).
+                                        With it on, an approve or an edit that went through also answers `run` and the
+                                        approved message goes to that lead's simulated customer in the background: the
+                                        same code as /api/leads/<id>/advance, one conversation at a time. Nothing is
+                                        approved by it: the next timed message and a held reply still wait for the user
+    POST /api/simulation/auto-run       save the switch. Body: {"on": true or false}
 
     POST /api/rules/lead-follow-up      the settings dialog "New lead follow-up": the lead window and the wait after
                                         the shop's last contact. Body: {"window_days": N} and/or
@@ -83,7 +92,7 @@ import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from core import apikey, approval, ask, bookings, changes, chat, content, model, simedit, simulator, tags, writer
+from core import apikey, approval, ask, autorun, bookings, changes, chat, content, model, simedit, simulator, tags, writer
 from core.shop import ROOT, Shop
 from core.state import state_path, write_state
 
@@ -104,7 +113,8 @@ _LEAD_CHAT = re.compile(r"^/api/leads/c([1-9]\d{0,15})/(say|hand-back|advance|cl
                         r"approve-reply|edit-reply|reject-reply)$")
 _ASK = "/api/ask"                                   # piece 8
 _RESET = "/api/simulation/reset"                    # the page's reset button; the same code as `simulate --reset`
-_FOLLOW_UP = "/api/rules/lead-follow-up"            # the settings dialog: the two numbers of rules.yaml lead_follow_up
+_AUTO_RUN = "/api/simulation/auto-run"              # approve, then the simulated conversation runs: the switch and the runs
+_FOLLOW_UP = "/api/rules/lead-follow-up"          # the settings dialog: the two numbers of rules.yaml lead_follow_up
 _SIM_CUSTOMERS = "/api/simulation/customers"        # the simulator's customers: the shop's attitudes.yaml, that file only
 _PROPOSAL = re.compile(r"^/api/proposals/([1-9]\d{0,11})/(accept|confirm|decline)$")
 _CHANGE_UNDO = re.compile(r"^/api/changes/([1-9]\d{0,11})/undo$")      # an applied proposal, put back
@@ -134,6 +144,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, {"ok": True, **writer.log_view(self.shop)})
         if path == _ASK + "/topics":      # piece 8: fixed labels and example questions; no data
             return self._json(200, {"ok": True, "topics": ask.topics()})
+        if path == _AUTO_RUN:             # the switch, and each lead's background run: lead ids and fixed words, no text
+            return self._json(200, {"ok": True, **autorun.view(self.shop)})
         if path == _SIM_CUSTOMERS:        # the simulator's customers: made-up text from the shop's file, masked
             try:
                 return self._json(200, {"ok": True, **simedit.view(self.shop)})
@@ -187,7 +199,7 @@ class Handler(SimpleHTTPRequestHandler):
         talk = _LEAD_CHAT.match(path)
         proposal = _PROPOSAL.match(path)
         undo = _CHANGE_UNDO.match(path)
-        if not found and not cancel and not write and not key and not talk and not proposal and not undo and path not in (_BOOKINGS, _ASK, _RESET, _FOLLOW_UP, _SIM_CUSTOMERS):
+        if not found and not cancel and not write and not key and not talk and not proposal and not undo and path not in (_BOOKINGS, _ASK, _RESET, _AUTO_RUN, _FOLLOW_UP, _SIM_CUSTOMERS):
             return self._refuse(404, "not_found", "No such endpoint")
         try:
             length = int(self.headers.get("Content-Length") or "")
@@ -203,6 +215,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._key(path, body)
         if path == _RESET:
             return self._reset(body)
+        if path == _AUTO_RUN:
+            return self._auto_run(body)
         if path == _FOLLOW_UP:
             return self._follow_up(body)
         if path == _SIM_CUSTOMERS:
@@ -227,6 +241,10 @@ class Handler(SimpleHTTPRequestHandler):
                                   note=body.get("note") if action in ("reject", "comment") else None)
         except approval.Refused as err:
             return self._refuse(err.status, err.why, err.message, err.detail)
+        if action in ("approve", "edit"):
+            # The approval went through, guardrails included. With the switch on, the message goes to the lead's
+            # simulated customer and that conversation runs in the background (core/autorun.py); this answers at once.
+            result["run"] = autorun.start(self.shop, int(result["lead_id"][1:]))
         return self._json(200, result)
 
     # ── the API key and the model (piece 5) ──
@@ -281,7 +299,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(200, chat.stop(self.shop, customer_id, action == "confirm-stop"))
             if action == "clear-status":       # piece T2: the user's own action on a local row; no model, nobody contacted
                 return self._json(200, tags.clear_status(self.shop, customer_id))
-            return self._json(200, (chat.hand_back if action == "hand-back" else chat.advance)(self.shop, customer_id))
+            out = (chat.hand_back if action == "hand-back" else chat.advance)(self.shop, customer_id)
+            autorun.forget(self.shop, customer_id)      # moved on by hand: the last automatic run's note is out of date
+            return self._json(200, out)
         except chat.Refused as err:
             return self._refuse(err.status, err.why, err.message, err.detail)
 
@@ -332,8 +352,20 @@ class Handler(SimpleHTTPRequestHandler):
         ledger.session. What the user did is never removed. The answer is counts only."""
         if body != {}:
             return self._refuse(400, "bad_fields", "This takes no fields")
-        done = simulator.reset_counts(self.shop)
+        try:
+            with autorun.reset(self.shop):       # refused while a simulated conversation waits or runs
+                done = simulator.reset_counts(self.shop)
+        except autorun.Busy as err:
+            return self._refuse(409, "busy", str(err))
         return self._json(200, {"ok": True, "removed": done["removed"], "kept_user_actions": done["kept_user_actions"]})
+
+    # ── approve, then the simulated conversation runs by itself: the user's switch, and how each run stands ──
+    def _auto_run(self, body):
+        """The switch is one local file, data/<shop>/page-settings.json (core/autorun.py). No model, no ledger row."""
+        if not isinstance(body, dict) or set(body) != {"on"} or type(body["on"]) is not bool:
+            return self._refuse(400, "bad_fields", "Send the one field `on`: true or false")
+        autorun.set_enabled(self.shop, body["on"])
+        return self._json(200, {"ok": True, **autorun.view(self.shop)})
 
     # ── the simulator's customers: one change to the shop's attitudes.yaml. No ledger row, no model, nobody contacted ──
     def _sim_customers(self, body):

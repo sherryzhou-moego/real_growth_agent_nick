@@ -323,6 +323,25 @@ The card does not call `liveFetch()` after a save: nothing in `state.json` chang
 
 Checked in a browser on port 8793 with the tests' made-up shop in a temporary folder: list, edit, add, remove, the two settings, a refused phone number; no script error. Not checked: a narrow window, and a save against the real shop's file.
 
+## Auto sim (December 23, 2026): approve, then the simulated conversation runs
+
+Search `index.html` for `auto sim`. After an approval that went through, the server delivers the message to the lead's simulated customer and runs that conversation in the background (`core/autorun.py`; see `../docs/handover/auto-sim-handover.md`). No model call of the page's own. One new path: `GET /api/simulation/auto-run` → `{ on, active, runs: { lead id: { state, why, message, result, outcome } } }`, and `POST` the same path with `{ on }` to save the switch.
+
+| What | How |
+|---|---|
+| State | `LIVE_AUTO = { on, loaded, runs, timer, busy, note }`, beside `liveFlashHtml`. `liveAutoRun(who)`, `liveAutoActive(who)` (queued or running) |
+| After an approve or an edit | `liveActSend` stores the answer's `run` under the answer's `lead_id` and starts `liveAutoFetch` |
+| Following a run | `liveAutoFetch()` asks every `LIVE_AUTO_MS` (1.5 s) while a run is queued or running, and stops when none is. When a run ended since the last look it calls `liveFetch()`, so the list, the drawer and "Needs you" show the new state. The chat already fills in through the ordinary poll of `/api/state` |
+| The line on a lead | `liveAutoHtml(who)`: "Simulated conversation in progress…", "waiting its turn…", or the server's sentence for a run that failed (`la-err`) or was skipped (`la-hint`). Nothing for a run that ended well. `liveFlashHtml(who)` appends it, so it shows wherever a lead's refusal shows: the drawer's "Planned" line (now also when the next step is only scheduled) and the lead's row in "Needs you" |
+| "Needs you" when the row is gone | `liveNeeds()` adds one part (`auto`) with the first name and the line for each lead whose run is waiting, running, failed or skipped and that has no row of its own any more |
+| Chat tab | The status sentence says in progress or waiting its turn for that lead |
+| The manual button | `liveActHtml` hides "Deliver to the simulated customer" while that lead's run is queued or running; it is back when the run failed, was skipped, or the switch is off |
+| The hint under Approve | Says the conversation runs by itself when `LIVE_AUTO.on`, else the earlier sentence |
+| The switch | A checkbox (`data-lauto`) at the top of `liveResetCard()`, the card "Settings · Simulation". `liveAutoSet(on)` posts and redraws; a failed save shows a sentence and the box goes back at the next redraw |
+| Reset | `liveReset` empties `LIVE_AUTO.runs` after a reset that worked. A reset during a run is refused by the server (409 `busy`); the card shows the server's sentence |
+
+The server's sentences are fixed words with no lead data; `esc()` as everywhere.
+
 ## Preview
 
 `python -m runtime serve` from `growth-agent-runtime/`, then `http://127.0.0.1:8775/`. A `serve` started before a code change still runs the old code (the page is read from disk, the server is not): restart it. From Claude Code: the `growth-agent-web` entry in `../../.claude/launch.json` runs the same command.

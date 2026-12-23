@@ -323,6 +323,25 @@ Memory 页面上的第三张卡片，在“Settings · Simulation”下面：`li
 
 在浏览器里检查过，端口 8793，用测试的虚构店铺、临时文件夹：列表、编辑、新增、删除、两个设置、被拒绝的电话号码；没有脚本错误。没有检查：窄窗口，以及对真实店铺文件的保存。
 
+## Auto sim（2026 年 12 月 23 日）：批准后，模拟对话自己运行
+
+在 `index.html` 里搜索 `auto sim`。批准通过后，服务器把消息送给该线索的模拟顾客，并在后台运行这个对话（`core/autorun.py`；见 `../docs/handover/auto-sim-handover.md`）。页面自己不调用模型。新增一个路径：`GET /api/simulation/auto-run` → `{ on, active, runs: { 线索 id: { state, why, message, result, outcome } } }`，以及向同一路径 `POST` `{ on }` 来保存开关。
+
+| 内容 | 做法 |
+|---|---|
+| 状态 | `LIVE_AUTO = { on, loaded, runs, timer, busy, note }`，在 `liveFlashHtml` 旁边。`liveAutoRun(who)`、`liveAutoActive(who)`（排队或运行中） |
+| 批准或编辑之后 | `liveActSend` 把回答里的 `run` 存到回答里的 `lead_id` 下面，并启动 `liveAutoFetch` |
+| 跟随一次运行 | 有运行在排队或运行时，`liveAutoFetch()` 每 `LIVE_AUTO_MS`（1.5 秒）问一次，都没有了就停。发现有运行在上次查看之后结束了，就调用 `liveFetch()`，所以列表、抽屉和 "Needs you" 显示新状态。聊天本来就通过对 `/api/state` 的普通轮询逐条出现 |
+| 线索上的那一行 | `liveAutoHtml(who)`：“Simulated conversation in progress…”、“waiting its turn…”，或运行失败（`la-err`）、被跳过（`la-hint`）时服务器给的句子。运行顺利结束时什么都不显示。`liveFlashHtml(who)` 把它接在后面，所以凡是显示线索拒绝提示的地方都会显示它：抽屉的 "Planned" 行（现在下一步只是排了时间时也显示）和 "Needs you" 里该线索的那一行 |
+| 行已经不在时的 "Needs you" | `liveNeeds()` 加了一个部分（`auto`）：对每条运行在排队、运行中、失败或被跳过、而自己那一行已经不在的线索，显示名字和那一行 |
+| Chat 标签页 | 状态句子会说该线索进行中或排队中 |
+| 手动按钮 | 该线索的运行在排队或运行中时，`liveActHtml` 隐藏 "Deliver to the simulated customer"；运行失败、被跳过或开关关着时它会回来 |
+| Approve 下面的提示 | `LIVE_AUTO.on` 时说对话会自己运行，否则是以前那句 |
+| 开关 | `liveResetCard()`（卡片 "Settings · Simulation"）顶部的一个复选框（`data-lauto`）。`liveAutoSet(on)` 发送并重画；保存失败时显示一句话，复选框在下次重画时恢复原样 |
+| 重置 | 重置成功后 `liveReset` 清空 `LIVE_AUTO.runs`。运行期间的重置被服务器拒绝（409 `busy`）；卡片显示服务器的句子 |
+
+服务器的句子都是固定文字，不含线索数据；和别处一样用 `esc()`。
+
 ## 预览
 
 在 `growth-agent-runtime/` 下运行 `python -m runtime serve`，然后打开 `http://127.0.0.1:8775/`。改代码之前启动的 `serve` 仍在跑旧代码（页面是从磁盘读的，服务器不是）：要重启它。在 Claude Code 里：`../../.claude/launch.json` 的 `growth-agent-web` 运行的是同一条命令。

@@ -25,6 +25,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -35,6 +36,8 @@ from core.memory import FILE_NAME as MEMORY_FILE
 from core.model import MODEL as MODEL_NAME
 from core.leads import CLOSED_STATES, LEAD_SOURCES, MESSAGE_CODES, OPEN_STATES, WAIT_AFTER_SHOP_CONTACT_DAYS
 from core.shop import Shop
+
+_WRITE = threading.Lock()     # see write_state
 
 ORIGIN_REAL = "real"
 STATE_LABELS = {
@@ -535,13 +538,14 @@ def _changes_view(shop, rows) -> list:
 
 def write_state(shop: Shop, rebuild_leads=True) -> dict:
     """Refresh leads.json from the snapshot (unless told not to), then write state.json."""
-    state = load_state(shop, rebuild_leads)[0]
-    out = state_path(shop)
-    tmp = out.with_suffix(".json.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        json.dump(state, fh, indent=1)
-    os.replace(tmp, out)      # the page never reads a half-written file
+    with _WRITE:              # one writer at a time: the server answers on threads, and a conversation may run in the background
+        state = load_state(shop, rebuild_leads)[0]
+        out = state_path(shop)
+        tmp = out.with_suffix(".json.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            json.dump(state, fh, indent=1)
+        os.replace(tmp, out)      # the page never reads a half-written file
     return state
 
 

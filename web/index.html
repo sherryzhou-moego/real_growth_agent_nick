@@ -3059,6 +3059,7 @@
     const sim = tk && tk.simulated, none = LIVE.state.simulated.simulated_customers === 0;
     const off = ui.busy ? ' disabled' : '';
     const status = busy ? (busy.what === 'say' ? 'The agent is answering…' : 'The simulated customer and the agent are talking. This can take a minute…')
+      : liveAutoActive(l.id) ? (liveAutoRun(l.id).state === 'running' ? 'Simulated conversation in progress: the simulated customer and the agent are talking. This can take a minute…' : 'Simulated conversation waiting its turn: another lead’s conversation is running.')
       : ended ? `This conversation has ended: ${esc(tk.outcome_label)}.`
       : sim && tk.paused ? `The simulator is paused for this lead while you type as ${p.first}.`
       : sim ? `A simulated customer plays ${p.first} (${esc(tk.attitude)}). Typing here pauses it for this lead.`
@@ -3095,7 +3096,7 @@
       a = await r.json();
     } catch (err) { failed = 'The server did not answer.'; }
     ui.busy = null;
-    if (a && a.ok) { if (LIVE_CHAT_RESULT[a.result]) ui.note = { who, text: LIVE_CHAT_RESULT[a.result], ok: true }; }
+    if (a && a.ok) { if (LIVE_CHAT_RESULT[a.result]) ui.note = { who, text: LIVE_CHAT_RESULT[a.result], ok: true }; if (!liveAutoActive(who)) delete LIVE_AUTO.runs[who]; }      // auto sim: moved on by hand, the old note goes
     else {
       ui.note = { who, text: failed || [a && a.error, ...((a && a.detail) || [])].filter(Boolean).join(' · ') || 'Not done.' };
       if (/-reply$|-stop$/.test(what)) LIVE.flash = { who, text: ui.note.text };      // piece T3: shown on that lead's "Needs you" row
@@ -3238,7 +3239,7 @@
          <div class="tl-notes"><span class="sms-ts">About this draft</span><span>${esc(m.consent_label)}</span><span>${by}</span>${m.edited ? `<span>Before your edit: ${esc(m.original_text)}</span>` : ''}</div>
          ${liveActHtml(m)}${flash}`);
     }
-    if (pl.status === 'scheduled') return line(`Planned · ${pl.send.at_min > now ? day(pl.send.at_min) : ''}`, `${esc(pl.step_label)} · not due yet, no draft`, '');
+    if (pl.status === 'scheduled') return line(`Planned · ${pl.send.at_min > now ? day(pl.send.at_min) : ''}`, `${esc(pl.step_label)} · not due yet, no draft`, flash);
     return line('No message planned', liveWhy(pl), flash);
   }
   /* ── 03-live-agent (piece 3b): approval. A waiting draft has four actions, in the lead's drawer and in the Dashboard's
@@ -3254,7 +3255,48 @@
     comment: { go: 'Ask for a rewrite', hint: 'Say what should change. The agent then writes a new draft, which waits for your approval again. Your comment is kept in Memory.', ph: 'What should change?' },
     reject: { go: 'Reject', hint: 'This step is dropped for this lead. Your reason is kept in Memory.', ph: 'Why?' }
   };
-  const liveFlashHtml = who => (LIVE.flash && LIVE.flash.who === who ? `<div class="la"><span class="la-err" role="alert">${esc(LIVE.flash.text)}</span></div>` : '');
+  const liveFlashHtml = who => (LIVE.flash && LIVE.flash.who === who ? `<div class="la"><span class="la-err" role="alert">${esc(LIVE.flash.text)}</span></div>` : '') + liveAutoHtml(who);
+  /* ── 03-live-agent (auto sim): approve, then the simulated conversation runs by itself (core/autorun.py).
+     An approve or an edit that went through answers `run`; the server delivers the message to the lead's simulated customer
+     and runs that conversation in the background, one conversation at a time. GET /api/simulation/auto-run →
+     { on, runs: { lead id: { state, why, message, result, outcome } }, active }; state is queued, running, done, failed or
+     skipped. The page asks again every LIVE_AUTO_MS while a run is queued or running, and reads the state when one is over.
+     POST the same path { on } saves the switch on the Memory page ("Settings · Simulation"); it is one local file on this
+     computer. Nothing is approved by a run: the next timed message and a held reply wait for the user as before. */
+  const LIVE_AUTO = { on: true, loaded: false, runs: {}, timer: null, busy: false, note: null };
+  const LIVE_AUTO_MS = 1500;
+  const liveAutoRun = who => { const r = LIVE_AUTO.runs[who]; return r && r.state ? r : null; };
+  const liveAutoActive = who => { const r = liveAutoRun(who); return !!r && (r.state === 'queued' || r.state === 'running'); };
+  // The line under a lead: in progress, or why nothing ran. A run that ended well says nothing: the conversation shows it.
+  function liveAutoHtml(who) {
+    const r = liveAutoRun(who);
+    if (!r || r.state === 'done' || r.state === 'off') return '';
+    if (r.state === 'running') return '<div class="la"><span class="la-hint" role="status"><b>Simulated conversation in progress…</b> The approved message was delivered to the simulated customer; the page updates when it is done. This can take a minute.</span></div>';
+    if (r.state === 'queued') return '<div class="la"><span class="la-hint" role="status"><b>Simulated conversation waiting its turn…</b> Another lead’s conversation is running; this one starts after it.</span></div>';
+    return `<div class="la"><span class="${r.state === 'failed' ? 'la-err' : 'la-hint'}" role="status">${esc(r.message)}</span></div>`;
+  }
+  function liveAutoTake(a) {
+    if (!a || !a.ok) return false;
+    const was = Object.keys(LIVE_AUTO.runs).filter(liveAutoActive);
+    LIVE_AUTO.on = a.on !== false; LIVE_AUTO.loaded = true; LIVE_AUTO.runs = a.runs || {};
+    return was.some(who => !liveAutoActive(who));      // a run ended since the last look
+  }
+  async function liveAutoFetch() {
+    clearTimeout(LIVE_AUTO.timer); LIVE_AUTO.timer = null;
+    const ended = liveAutoTake(await liveJson('/api/simulation/auto-run'));
+    if (ended) await liveFetch();
+    render(); liveActSync();
+    if (Object.keys(LIVE_AUTO.runs).some(liveAutoActive)) LIVE_AUTO.timer = setTimeout(liveAutoFetch, LIVE_AUTO_MS);      // not schedule(): as the poll
+  }
+  async function liveAutoSet(on) {
+    const u = LIVE_AUTO;
+    if (u.busy) return;
+    u.busy = true; u.note = null; render(); liveActSync();
+    const a = await liveJson('/api/simulation/auto-run', { on });
+    u.busy = false;
+    if (a && a.ok) liveAutoTake(a); else u.note = (a && a.error) || 'The server did not answer. The switch was not saved.';
+    render(); liveActSync();
+  }
   function liveActHtml(m) {
     const a = LIVE.act && LIVE.act.id === m.id ? LIVE.act : null;
     const err = a && a.error ? `<span class="la-err" role="alert">${esc(a.error)}</span>` : '';
@@ -3265,7 +3307,7 @@
     if (m.state !== 'draft') {
       // piece 7b: an approved message can be handed to the lead's simulated customer from here (POST /api/leads/<id>/advance).
       const hit = m.state === 'approved' && !(m.blocked || []).length ? liveMsg(m.id) : null, cb = LIVE.chat.busy;
-      const deliver = !hit ? '' : !LIVE.key.set ? '<span class="la-hint">No API key yet, so the simulated customer cannot answer.</span>'
+      const deliver = !hit || liveAutoActive(hit.lead.id) ? '' : !LIVE.key.set ? '<span class="la-hint">No API key yet, so the simulated customer cannot answer.</span>'
         : `<button class="btn btn-secondary btn-sm" data-lcdo="advance:${hit.lead.id}" type="button"${cb ? ' disabled' : ''}>${cb && cb.who === hit.lead.id ? 'Delivering… the conversation is running' : 'Deliver to the simulated customer'}</button>${LIVE.chat.note && LIVE.chat.note.who === hit.lead.id ? `<span>${esc(LIVE.chat.note.text)}</span>` : ''}`;
       return `<div class="la la-done ${esc(m.state)}"><b>${esc(m.state_label)}</b>${m.note ? `<q>${esc(m.note)}</q>` : ''}${m.state === 'rewrite' && !(m.blocked || []).length ? writeBtn('Write the rewrite now') : ''}${deliver}${agentNote}</div>`;
     }
@@ -3290,7 +3332,8 @@
         ${m.can_write === 'first' ? writeBtn('Write with the agent') : ''}
       </span>
       ${agentNote}
-      <span class="la-hint">Approving contacts nobody. An approved message is delivered to this lead’s simulated customer: “Deliver to the simulated customer” appears here once it is approved, or run <code>python -m runtime simulate</code>.</span>
+      <span class="la-hint">${LIVE_AUTO.on ? 'Approving contacts nobody. Once approved, the message is delivered to this lead’s simulated customer and their conversation runs by itself, until it ends or needs you. The switch is on the Memory page, under “Settings · Simulation”.'
+        : 'Approving contacts nobody. An approved message is delivered to this lead’s simulated customer: “Deliver to the simulated customer” appears here once it is approved, or run <code>python -m runtime simulate</code>.'}</span>
     </div>`;
   }
   const liveMsg = id => { const l = LIVE.state && LIVE.state.leads.find(x => x.plan && x.plan.message && x.plan.message.id === id); return l ? { lead: l, m: l.plan.message } : null; };
@@ -3325,6 +3368,8 @@
     } catch (err) { failed = 'The server did not answer. Nothing was changed.'; }
     if (answer && answer.ok) {
       LIVE.act = null; LIVE.flash = null;
+      // auto sim: the server started (or queued) this lead's simulated conversation, or says why it did not.
+      if (answer.run && answer.lead_id) { LIVE_AUTO.runs[answer.lead_id] = answer.run; if (liveAutoActive(answer.lead_id) && !LIVE_AUTO.timer) LIVE_AUTO.timer = setTimeout(liveAutoFetch, LIVE_AUTO_MS); }
       if (mode === 'comment' && LIVE.key.set) { await liveFetch(); liveWrite(id); return; }      // piece 5: a comment produces a new draft
     }
     else {
@@ -3542,6 +3587,8 @@
       <section class="panel">
         <div class="sec-divider">Settings · Simulation</div>
         <div class="lm-empty la">
+          <label class="la-hint" style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" data-lauto="1"${LIVE_AUTO.on ? ' checked' : ''}${LIVE_AUTO.busy ? ' disabled' : ''} style="margin-top:2px" /><span><b>Run the simulated conversation when I approve a message</b><br />On: an approved message is delivered to that lead’s simulated customer and their conversation runs by itself, one lead at a time, until it ends or needs you. Each conversation makes about 3 to 6 model calls. Off: you press “Deliver to the simulated customer” yourself. Nothing is ever approved for you. Saved on this computer only.</span></label>
+          ${LIVE_AUTO.note ? `<span class="la-err" role="status">${esc(LIVE_AUTO.note)}</span>` : ''}
           <span><b>Reset the simulation</b> puts the demo back to its start. No model call, no cost.</span>
           ${r.ask ? `
           <span role="alert"><b>Reset the simulated part?</b> Removed: simulated and typed conversations, test bookings, and the tags, statuses and events that came from them. Kept: your approvals, edits, rejections and comments on drafts, tags from real history, the tag list, your feedback, and the model log. This cannot be undone.</span>
@@ -3564,7 +3611,7 @@
     if (a && a.ok) {
       const n = a.removed || {}, s = (k, one) => `${n[k] || 0} ${one}${(n[k] || 0) === 1 ? '' : 's'}`;
       r.note = { bad: false, text: `Reset done. Removed: ${s('conversations', 'conversation')} (${s('conversation_messages', 'message')}), ${s('bookings', 'booking')}, ${s('lead_tags', 'tag')}. Kept: ${a.kept_user_actions || 0} of your own actions on drafts.` };
-      LIVE.act = null; LIVE.flash = null; LIVE.chat.note = null;
+      LIVE.act = null; LIVE.flash = null; LIVE.chat.note = null; LIVE_AUTO.runs = {};
       await liveFetch();
     } else r.note = { bad: true, text: (a && a.error) || 'The server did not answer. Nothing was reset.' };
     render(); liveActSync();
@@ -3772,6 +3819,10 @@
     const ap = (st.simulated.approval || {}).approved || 0;
     // What the server refused, when the draft's own row is gone (a guardrail withdrew it).
     const flash = LIVE.flash && !st.queue.some(q => q.lead_id === LIVE.flash.who) && !asks.some(n => n.lead_id === LIVE.flash.who) ? [['flash', `<span class="la-err" role="alert">${esc(LIVE.flash.text)}</span>`, 'la la-more']] : [];
+    // auto sim: leads whose simulated conversation is waiting, running, or did not run, when their own row is gone from the list.
+    const autoRows = Object.keys(LIVE_AUTO.runs).filter(who => liveAutoHtml(who) && !st.queue.some(q => q.lead_id === who) && !asks.some(n => n.lead_id === who))
+      .map(who => { const l = st.leads.find(x => x.id === who); return l ? `<button class="ny-who" data-lawho="${esc(who)}" type="button" title="Open this lead"><span class="ny-id"><span class="ny-name"><b>${esc(l.first_name)}</b></span></span></button>${liveAutoHtml(who)}` : ''; }).filter(Boolean);
+    if (autoRows.length) flash.push(['auto', autoRows.join(''), 'la la-more']);
     if (!st.queue.length && !flash.length && !asks.length) return [['ok', `${icon('check', 2.4)}No drafts are waiting for you${ap ? ` · ${ap} approved, not delivered` : ''}`, 'ny-ok']];
     const keep = LIVE.act ? wait.findIndex(q => q.id === LIVE.act.id) : -1;
     const shown = state.liveNeedsAll ? wait : wait.slice(0, Math.max(4, keep + 1));
@@ -9894,6 +9945,7 @@
     if ((t = hit('[data-lkdo]'))) { liveKeyPost(t.dataset.lkdo); return; }
     if (hit('[data-lklog]')) { liveLogToggle(); return; }
     if ((t = hit('[data-lrdo]'))) { liveReset(t.dataset.lrdo); return; }      // 03-live-agent (reset button)
+    if ((t = hit('[data-lauto]'))) { if (t.tagName === 'INPUT') liveAutoSet(t.checked); return; }      // 03-live-agent (auto sim): the switch
     if ((t = hit('[data-lsdo]'))) { liveSimDo(t.dataset.lsdo); return; }      // 03-live-agent (sim settings)
     if ((t = hit('[data-lfrule]'))) { const [k, v] = t.dataset.lfrule.split(':'); if (!LIVE.state || LIVE.state.task[k === 'window_days' ? 'work_window_days' : k] !== Number(v)) liveRuleSave({ [k]: Number(v) }); return; }      // 03-live-agent (lead follow-up rules)
     // 03-live-agent (piece 4): the Schedule page. Pick an open time, confirm it as a test booking, or cancel a booking.
@@ -10192,6 +10244,7 @@
   livePoll();
   liveKeyLoad();      // 03-live-agent (piece 5): is an API key set? Only that, never the key
   liveOwnerLoad();    // 03-live-agent (piece 8): the Ask panel's topics list
+  liveAutoFetch();    // 03-live-agent (auto sim): the switch, and any simulated conversation still running
   if (okView) { goTo(startView); render(); }
 })();
 </script>

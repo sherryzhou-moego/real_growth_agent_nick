@@ -83,6 +83,7 @@ core/         code
   simulator.py  `simulate`: the customer simulator, its personas, each lead's own clock, `--auto-approve`, `--reset`
   simedit.py    the page's editor of the simulator's customers: reads and saves the shop's attitudes.yaml, that file only
   chat.py       the page's side of a conversation: the user types as a customer (`typed`), hand-back to the simulator, advance one lead
+  autorun.py    the page only: after an approval, runs that lead's simulated conversation in the background through chat.py; approves nothing. Its switch: data/<shop>/page-settings.json
   ask.py        `ask` and the page's Ask panel: the read tools, one model call, the check on an answer's figures, proposals. It cannot act
   settings.py   the fixed list of settings a proposal may change, the checks on a value, where each value stands in its shop file. Reads only
   changes.py    applies an accepted proposal to one value of one shop file, logs it, undoes it; the only code that writes for a proposal

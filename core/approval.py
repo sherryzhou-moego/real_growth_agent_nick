@@ -181,4 +181,5 @@ def act(shop: Shop, message_id, action, text=None, note=None) -> dict:
     return {"ok": True, "message": {"id": m["id"], "status": m["status"], "awaiting_rewrite": bool(m["rewrite_requested"]),
                                     "edited": m["original_text"] is not None},
             "memory_id": result["memory"]["id"] if result["memory"] else None,
+            "lead_id": f"c{m['customer_id']}",      # the page's lead id; core/serve.py starts the simulated conversation for it
             "delivered": False}

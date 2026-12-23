@@ -52,7 +52,9 @@ Message codes are inferred, not confirmed by engineering (see MESSAGE_CODES).
 The output has no names, phones or emails: leads are identified by customer_id only.
 """
 import json
+import os
 import sqlite3
+import threading
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from statistics import median
@@ -670,8 +672,10 @@ def _print(data, show_all):
 def monitor(shop: Shop, show_all=False, quiet=False, by_source=False):
     data = build(shop)
     out = shop.snapshot_path.parent / "leads.json"
-    out.write_text(json.dumps(data, indent=1))
-    out.chmod(0o600)
+    tmp = out.with_name(f"leads.json.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(data, indent=1))
+    tmp.chmod(0o600)
+    os.replace(tmp, out)      # a reader on another thread (an approval, a conversation) never gets half a file
     if by_source:
         _print_channels(data)
     elif not quiet:
