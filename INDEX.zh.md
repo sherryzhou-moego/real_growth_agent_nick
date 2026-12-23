@@ -41,6 +41,7 @@
 | `docs/handover/window-3mo-handover.md` | 在以下情况阅读本文件：要改 Agent 跟进哪些线索（线索时间窗）、线索怎么进入流程、店里最后一次联系之后的等待、`rules.yaml` 的 `lead_follow_up` 一节、它的接口 `POST /api/rules/lead-follow-up`，或设置弹窗“New lead follow-up”里两个真实控件。 |
 | `docs/handover/sim-replies-handover.md` | 在以下情况阅读本文件：要改顾客模拟器扮演谁（`shops/liberty-dog-spa/attitudes.yaml` 里的顾客和它们的字段、回复比例、顾客怎么分给线索、从不回复的顾客），或要改页面上的“Booked by the agent”数字；或者要做编辑这些顾客的页面。 |
 | `docs/handover/sim-settings-handover.md` | 在以下情况阅读本文件：要改模拟器的顾客在页面里怎么显示或编辑：Memory 页面上的卡片“Settings · Simulated customers”、`core/simedit.py`、接口 `GET` 和 `POST /api/simulation/customers`，或保存到 `shops/<shop>/attitudes.yaml` 时的检查。 |
+| `docs/handover/apply-proposals-handover.md` | 在以下情况阅读本文件：要改接受一条提案之后发生什么：提案可以改的固定设置清单（`core/settings.py`）、写入和撤销（`core/changes.py`）、第二个确认页、接口 `POST /api/proposals/<id>/accept`、`/confirm`、`/decline` 和 `POST /api/changes/<id>/undo`、账本里的 `rule_changes` 表，或 Ask 面板里的 “Applied changes” 列表。 |
 | `docs/handover/lead-definition-finding.md` | 需要了解“线索”和“已预约”是怎么定义出来、怎么和演示页数字对上的这段经过时读；现行定义在 `growth-agent-runtime/core/leads.py` 的开头。 |
 | `docs/handover/services-research-handover.md` | 只需要服务调研的简短版（行过滤条件、陷阱、关键数量），不想打开完整的 `growth-agent-runtime/docs/services-research.md` 时读。 |
 | **`knowledge/`：agent 知道的、不属于某一家店的知识** | |

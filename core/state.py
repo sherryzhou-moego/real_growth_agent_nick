@@ -163,7 +163,7 @@ def schedule_state(schedule, bookings, briefs, clock_time) -> dict:
 def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, content=None, actions=None, memory=None,
                 schedule=None, bookings=None, tags=None, tag_labels=None, tag_summary=None, talks=None, chats=None,
                 groomers=None, tag_needs=None, statuses=None, status_labels=None, held=None, proposals=None,
-                ranks=None) -> dict:
+                ranks=None, changes=None) -> dict:
     """monitor = the dict in leads.json; con = the snapshot (read-only).
 
     plan = core.planner.evaluate(...) and content = the shop content it used; without them the
@@ -461,8 +461,11 @@ def build_state(shop: Shop, monitor: dict, con: sqlite3.Connection, plan=None, c
         "priority": {"origin": ORIGIN_REAL, **priority.summarize(ranks),
                      "rules": priority.rules_view(content.priority) if content else [],
                      "excluded_labels": priority.EXCLUDED_LABELS, "band_labels": priority.BAND_LABELS},
-        # Piece 8: what the Ask panel was asked to change. A proposal changes nothing; the user accepts or declines it.
-        "proposals": proposals_view(proposals),
+        # Piece 8: what the Ask panel was asked to change. A proposal changes nothing by itself; the user accepts or
+        # declines it. One that names a listed setting (core/settings.py) is applied by core/changes.py on accept.
+        "proposals": proposals_view(proposals, shop),
+        # The accepted proposals that changed a shop file, newest first, each with whether it can be undone.
+        "changes": _changes_view(shop, changes),
         # The shop's memory file (core/memory.py), newest first: the user's edits, rejection reasons and
         # comments. No customer data in it.
         "memory": {
@@ -512,10 +515,22 @@ def _count(items) -> dict:
     return out
 
 
-def proposals_view(rows) -> list:
-    """Piece 8: the Ask panel's proposals for the page, newest first. The text was scrubbed when it was stored."""
-    return [{"id": r["id"], "kind": r["kind"], "change": mask(r["change"]), "reason": mask(r["reason"]),
-             "question": mask(r["question"]), "status": r["status"]} for r in reversed(rows or [])]
+def proposals_view(rows, shop=None) -> list:
+    """Piece 8: the Ask panel's proposals for the page, newest first. The text was scrubbed when it was stored.
+    A proposal that names a listed setting also carries the setting's title, the new value and its group."""
+    from core import changes as shop_changes
+    out = []
+    for r in reversed(rows or []):
+        more = shop_changes.proposal_fields(shop, r) if shop is not None else {"setting": "", "applies": False}
+        out.append({"id": r["id"], "kind": r["kind"], "change": mask(r["change"]), "reason": mask(r["reason"]),
+                    "question": mask(r["question"]), "status": r["status"],
+                    **{k: (mask(v) if isinstance(v, str) else v) for k, v in more.items()}})
+    return out
+
+
+def _changes_view(shop, rows) -> list:
+    from core import changes as shop_changes
+    return [{**c, "summary": mask(c["summary"])} for c in shop_changes.view(shop, rows)]
 
 
 def write_state(shop: Shop, rebuild_leads=True) -> dict:
@@ -561,7 +576,7 @@ def load_state(shop: Shop, rebuild_leads=True) -> tuple:
                             tag_summary=tag_summary, talks={t["customer_id"]: t for t in led.talks()}, chats=chats,
                             groomers=groomers, tag_needs=shop_tags.needs_of(tag_list["tags"] if tag_list else []),
                             statuses=led.statuses(), status_labels=shop_tags.status_labels(shop),
-                            held=led.held(statuses=["held"]), proposals=led.proposals(),
+                            held=led.held(statuses=["held"]), proposals=led.proposals(), changes=led.changes(),
                             ranks=priority.evaluate(monitor, led, content, plan, con))
     finally:
         con.close()

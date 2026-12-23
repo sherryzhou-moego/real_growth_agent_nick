@@ -29,6 +29,8 @@ Tables (piece 3a; later pieces add the conversation log, bookings, tags and prop
                    message and system line of a simulated or typed conversation, in time order
   conversations    one row per lead with a conversation: open or ended, how it ended, what it settled
                    (weight, service), and the simulated customer's persona
+  rule_changes     an accepted proposal that changed one value of a shop file: old and new value, when, which
+                   proposal, and when it was undone (core/changes.py)
   proposals        a change the user asked the Ask panel for (piece 8): proposed, accepted or declined.
                    A row changes nothing by itself and nothing reads it but the Ask panel
   meta             schema version and the snapshot this ledger belongs to
@@ -66,7 +68,7 @@ USER_REJECT = "user: "                 # prefix of timed_messages.reason when th
 REWRITTEN = "rewritten: "              # prefix when a rewrite replaced it (piece 5 writes the new draft)
 BOOKING_ORIGINS = ("simulated", "typed")  # a local booking is never real
 BOOKING_STATUSES = ("booked", "cancelled")
-SCHEMA_VERSION = "11"
+SCHEMA_VERSION = "12"
 # Piece T3 (docs/tag-change-plan.md, changes B and G).
 HELD_STATUSES = ("held", "approved", "rejected", "withdrawn")     # a reply that waits for the user, and how it ended
 STOP_DECISIONS = ("confirmed", "not_a_stop")                      # the user's answer to a "do not contact" tag
@@ -333,7 +335,25 @@ CREATE TABLE IF NOT EXISTS proposals (              -- piece 8: a change the Ask
     question TEXT NOT NULL DEFAULT '',              -- what the user asked, scrubbed (leads as tokens)
     status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN {PROPOSAL_STATUSES}),
     created_at INTEGER NOT NULL,
-    decided_at INTEGER
+    decided_at INTEGER,
+    setting TEXT NOT NULL DEFAULT '',               -- a key of core/settings.py SETTINGS, or '' for a record that applies nothing
+    target TEXT NOT NULL DEFAULT '',                -- the step, priority rule or tag the setting is about
+    value TEXT NOT NULL DEFAULT ''                  -- the new value as JSON, checked by core/settings.py when it was stored
+);
+CREATE TABLE IF NOT EXISTS rule_changes (           -- a proposal the user accepted that changed a shop file (core/changes.py)
+    id INTEGER PRIMARY KEY,
+    proposal_id INTEGER NOT NULL,
+    setting TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    file TEXT NOT NULL,                             -- the shop file, relative to the shop's folder
+    old_value TEXT NOT NULL,                        -- JSON
+    new_value TEXT NOT NULL,                        -- JSON
+    old_text TEXT NOT NULL,                         -- the text of that one value in the file before, put back by an undo
+    new_text TEXT NOT NULL,
+    summary TEXT NOT NULL,                          -- "Lead window: 90 days → 45 days"
+    actor TEXT NOT NULL,
+    applied_at INTEGER NOT NULL,
+    undone_at INTEGER
 );
 """
 
@@ -372,6 +392,10 @@ class Ledger:
         for name, kind in _TAG_SPECIFICS.items():
             if name not in have:
                 self.con.execute(f"ALTER TABLE lead_tags ADD COLUMN {name} {kind}")
+        have = {r[1] for r in self.con.execute("PRAGMA table_info(proposals)")}                       # applied proposals
+        for name in ("setting", "target", "value"):
+            if name not in have:
+                self.con.execute(f"ALTER TABLE proposals ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
         self.con.execute("INSERT INTO meta VALUES ('schema_version', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                          (SCHEMA_VERSION,))
 
@@ -775,11 +799,13 @@ class Ledger:
             sql, args = sql + " WHERE status = ?", [status]
         return [dict(r) for r in self.con.execute(sql + " ORDER BY id", args)]
 
-    def add_proposal(self, kind, change, reason="", question="") -> int:
+    def add_proposal(self, kind, change, reason="", question="", setting="", target="", value="") -> int:
+        """setting, target, value: the one listed setting the proposal would change (core/settings.py), the
+        value as JSON. Empty = a record only: accepting it applies nothing."""
         if kind not in PROPOSAL_KINDS:
             raise ValueError(f"proposal kind must be one of {PROPOSAL_KINDS}")
-        cur = self.con.execute("INSERT INTO proposals (kind, change, reason, question, created_at) VALUES (?,?,?,?,?)",
-                               (kind, change, reason, question, int(time.time())))
+        cur = self.con.execute("INSERT INTO proposals (kind, change, reason, question, created_at, setting, target, value) "
+                               "VALUES (?,?,?,?,?,?,?,?)", (kind, change, reason, question, int(time.time()), setting, target, value))
         self._wrote()
         return cur.lastrowid
 
@@ -792,6 +818,28 @@ class Ledger:
             return None
         self._wrote()
         return dict(self.con.execute("SELECT * FROM proposals WHERE id = ?", (proposal_id,)).fetchone())
+
+    # ── applied proposals (core/changes.py): what changed in a shop file, and its undo ──
+    def changes(self) -> list:
+        return [dict(r) for r in self.con.execute("SELECT * FROM rule_changes ORDER BY id")]
+
+    def change(self, change_id):
+        row = self.con.execute("SELECT * FROM rule_changes WHERE id = ?", (change_id,)).fetchone()
+        return dict(row) if row else None
+
+    def add_change(self, proposal_id, setting, target, file, old_value, new_value, old_text, new_text, summary, actor=ACTOR_USER) -> int:
+        cur = self.con.execute(
+            "INSERT INTO rule_changes (proposal_id, setting, target, file, old_value, new_value, old_text, new_text, summary, actor, applied_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (proposal_id, setting, target, file, old_value, new_value, old_text, new_text, summary, actor, int(time.time())))
+        self._wrote()
+        return cur.lastrowid
+
+    def mark_undone(self, change_id) -> bool:
+        cur = self.con.execute("UPDATE rule_changes SET undone_at = ? WHERE id = ? AND undone_at IS NULL", (int(time.time()), change_id))
+        if cur.rowcount:
+            self._wrote()
+        return bool(cur.rowcount)
 
     def add_event(self, customer_id, kind, origin, at, reason="") -> int:
         cur = self.con.execute("INSERT INTO lead_events (customer_id, kind, origin, at, reason) VALUES (?,?,?,?,?)",

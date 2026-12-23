@@ -2286,6 +2286,13 @@
   .lo-topics { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .lo-note { display: block; margin-top: 6px; font-size: 12px; line-height: 16px; color: var(--n-600); }
   .lo-prop { flex: 1 1 100%; display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; border-radius: 12px; border: 1px solid var(--n-300); background: var(--n-0); font-size: 13px; line-height: 18px; color: var(--n-900); }
+  /* apply proposals: the confirmation screen of a group B change, and the list of applied changes with Undo */
+  .lo-prop.confirm { border-color: var(--n-900); }
+  .lo-diff { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; margin-top: 4px; font-size: 12.5px; line-height: 17px; }
+  .lo-diff b { font-weight: 600; color: var(--n-600); }
+  .lo-diff span { overflow-wrap: anywhere; }
+  .lo-change { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; line-height: 17px; }
+  .lo-change s { color: var(--n-600); }
   .chat-replies { max-height: 46vh; overflow-y: auto; }
   .la-err { padding: 7px 10px; border-radius: 8px; background: var(--danger-50); color: var(--danger-700); font-size: 12.5px; line-height: 17px; font-weight: 600; }
   .la-done { padding: 8px 11px; border-radius: 10px; font-size: 12.5px; line-height: 17px; background: var(--n-200); color: var(--n-800); gap: 3px; }
@@ -3347,9 +3354,13 @@
      POST /api/ask { question } → { answer, topic_label, leads, proposal } (core/ask.py): one model call, figures checked by
      code, first names put in by the server, text masked. The panel cannot act: a change the user asks for comes back as a
      proposal, listed from state.json → `proposals` with Accept and Decline (POST /api/proposals/<id>/accept | decline).
-     Accepting records the answer and changes no file. The demo's own chat script (chatAsk, the rule talk) is never reached. */
-  const LIVE_OWNER = { busy: false, topics: null, intro: false, note: null };
-  const liveOwnerTopics = () => `Ask me about your new-lead follow-up. I answer from your data, and say so when the data cannot answer. I can’t act for you: a change you ask for is saved as a proposal that you accept or decline.<span class="lo-topics">${(LIVE_OWNER.topics || []).map(t => `<button class="cr ask" data-lask="${esc(t.key)}" type="button" title="${esc(t.example)}">${esc(t.label)}</button>`).join('')}</span>`;
+     The demo's own chat script (chatAsk, the rule talk) is never reached.
+     apply proposals (2026-12-22): a proposal that names a listed setting (`applies`, `group`, `title`, `new`) is applied by
+     the server on Accept (group A), or after a second screen (group B: the accept answers `needs_confirm` with a `preview`,
+     and POST /api/proposals/<id>/confirm { seen } writes it). state.json → `changes` lists what was applied; Undo is
+     POST /api/changes/<id>/undo. A proposal with no setting (a note, or one stored before this) is recorded only. */
+  const LIVE_OWNER = { busy: false, topics: null, intro: false, note: null, confirm: null };
+  const liveOwnerTopics = () => `Ask me about your new-lead follow-up. I answer from your data, and say so when the data cannot answer. I can’t act for you: a change you ask for is saved as a proposal. When you accept it, the setting it names is changed in the shop’s file, and you can undo it here.<span class="lo-topics">${(LIVE_OWNER.topics || []).map(t => `<button class="cr ask" data-lask="${esc(t.key)}" type="button" title="${esc(t.example)}">${esc(t.label)}</button>`).join('')}</span>`;
   async function liveOwnerLoad() {
     const a = await liveJson('/api/ask/topics');
     if (!a || !a.ok) return;
@@ -3370,7 +3381,7 @@
     else {
       const who = (a.leads || []).filter(l => l.first_name).slice(0, 6).map(l => `<button class="btn btn-secondary btn-sm" data-lawho="${esc(l.lead_id)}" type="button">Open ${esc(l.first_name)}</button>`).join('');
       html = esc(a.answer).replace(/\n/g, '<br>')
-        + (a.proposal ? `<span class="lo-note">Saved as proposal ${a.proposal.id}. Accept or decline it below; nothing changes until then.</span>` : '')
+        + (a.proposal ? `<span class="lo-note">Saved as proposal ${a.proposal.id}${a.proposal.applies ? `: ${esc(a.proposal.title)}${a.proposal.setting === 'template_text' ? '' : `, ${esc(a.proposal.old)} → ${esc(a.proposal.new)}`}` : ''}. Accept or decline it below; nothing changes until then.</span>` : '')
         + (who ? `<span class="lo-topics">${who}</span>` : '')
         + (a.topic_label ? `<span class="lo-note">Topic: ${esc(a.topic_label)}</span>` : '');
     }
@@ -3379,30 +3390,60 @@
     await liveFetch();
     render();
   }
+  // what: accept, decline, confirm (the second click of a group B change), cancel (leave its screen), undo (id = a change's id)
   async function liveOwnerDecide(id, what) {
     if (LIVE_OWNER.busy) return;
+    if (what === 'cancel') { LIVE_OWNER.confirm = null; LIVE_OWNER.note = `Proposal ${id}: nothing was changed. It still waits for you.`; render(); return; }
+    const seen = what === 'confirm' && LIVE_OWNER.confirm && LIVE_OWNER.confirm.id === id ? LIVE_OWNER.confirm.seen : null;
+    if (what === 'confirm' && !seen) return;
     LIVE_OWNER.busy = true; render();
-    const a = await liveJson(`/api/proposals/${id}/${what}`, {});
+    const a = await liveJson(what === 'undo' ? `/api/changes/${id}/undo` : `/api/proposals/${id}/${what}`, what === 'confirm' ? { seen } : {});
     LIVE_OWNER.busy = false;
-    LIVE_OWNER.note = a && a.ok ? (what === 'accept' ? `Proposal ${id} accepted. It is recorded; no rules file changed.` : `Proposal ${id} declined.`) : (a ? a.error : 'The server did not answer.');
+    const counts = a && a.in_task != null ? ` The lead list and the plan were rebuilt: ${a.in_task} leads in the task, ${a.waiting_for_approval} messages waiting for you.` : '';
+    if (!a) LIVE_OWNER.note = 'The server did not answer.';
+    else if (!a.ok) { LIVE_OWNER.note = a.error; LIVE_OWNER.confirm = null; }
+    else if (a.needs_confirm) { LIVE_OWNER.confirm = a.preview; LIVE_OWNER.note = null; }
+    else if (what === 'undo') LIVE_OWNER.note = `Undone. ${a.summary}.${counts}`;
+    else if (what === 'decline') { LIVE_OWNER.note = `Proposal ${id} declined. Nothing was changed.`; if (LIVE_OWNER.confirm && LIVE_OWNER.confirm.id === id) LIVE_OWNER.confirm = null; }
+    else if (a.applied) { LIVE_OWNER.confirm = null; LIVE_OWNER.note = `Changed. ${a.applied.summary} (in ${a.applied.file}).${counts} You can undo it below.`; }
+    else LIVE_OWNER.note = `Proposal ${id} accepted. ${a.note || 'It is recorded; no file changed.'}`;
     await liveFetch();
     render();
   }
-  // The foot of the chat: the proposals that wait, how the others were answered, and one way back to the topics.
+  // The foot of the chat: the proposals that wait (one may show its confirmation screen), the changes that were applied
+  // with Undo, how the others were answered, and one way back to the topics.
   function liveOwnerFoot() {
     const all = (LIVE.state && LIVE.state.proposals) || [], off = LIVE_OWNER.busy ? ' disabled' : '';
     const n = s => all.filter(p => p.status === s).length;
-    const rows = all.filter(p => p.status === 'proposed').map(p => `
+    const c = LIVE_OWNER.confirm;
+    const what = p => !p.applies ? (p.kind === 'memory' ? 'something to remember' : 'a note, recorded only') : esc(p.title);
+    const after = p => !p.applies ? 'Accepting records this. It changes no file.'
+      : p.group === 'B' ? 'Accepting shows exactly what will change first. Nothing is written until you confirm.'
+      : 'Accepting changes this setting in the shop’s file right away. You can undo it afterwards.';
+    const rows = all.filter(p => p.status === 'proposed').map(p => c && c.id === p.id ? `
+      <div class="lo-prop confirm">
+        <span class="lo-note">Proposal ${p.id} · confirm this change</span>
+        <span><b>${esc(c.title)}</b></span>
+        <span class="lo-diff"><b>Now</b><span>${esc(c.old)}</span><b>New</b><span>${esc(c.new)}</span><b>File</b><span>${esc(c.file)}</span>
+          ${(c.touches || []).map(t => `<b>${t.count}</b><span>${esc(t.label)}</span>`).join('')}</span>
+        <span class="lo-topics"><button class="btn btn-primary btn-sm" data-lprop="confirm:${p.id}" type="button"${off}>Confirm change</button><button class="btn btn-secondary btn-sm" data-lprop="cancel:${p.id}" type="button"${off}>Cancel</button></span>
+        <span class="lo-note">Nothing is written until you confirm. You can undo it afterwards. No guardrail changes.</span>
+      </div>` : `
       <div class="lo-prop">
-        <span class="lo-note">Proposal ${p.id} · ${p.kind === 'memory' ? 'something to remember' : 'a rule change'} · waiting for you</span>
+        <span class="lo-note">Proposal ${p.id} · ${what(p)} · waiting for you</span>
         <span>${esc(p.change)}</span>
+        ${p.applies && p.new && p.setting !== 'template_text' ? `<span class="lo-note">New value: ${esc(p.new)}</span>` : ''}
         ${p.reason ? `<span class="lo-note">Why: ${esc(p.reason)}</span>` : ''}
         <span class="lo-topics"><button class="btn btn-primary btn-sm" data-lprop="accept:${p.id}" type="button"${off}>Accept</button><button class="btn btn-secondary btn-sm" data-lprop="decline:${p.id}" type="button"${off}>Decline</button></span>
-        <span class="lo-note">Accepting records your decision. It changes no rules file, and no proposal can switch a guardrail off.</span>
+        <span class="lo-note">${after(p)} No proposal can switch a guardrail off.</span>
       </div>`).join('');
+    const changes = ((LIVE.state && LIVE.state.changes) || []).slice(0, 5);
+    const applied = changes.length ? `<div class="lo-prop"><span class="lo-note">Applied changes</span>${changes.map(x => `
+        <span class="lo-change">${x.undone ? `<s>${esc(x.summary)}</s>` : `<span>${esc(x.summary)}</span>`}
+          ${x.undone ? '<span class="lo-note">Undone</span>' : x.can_undo ? `<button class="btn btn-secondary btn-sm" data-lprop="undo:${x.id}" type="button"${off}>Undo</button>` : '<span class="lo-note">Changed again since</span>'}</span>`).join('')}</div>` : '';
     const done = n('accepted') + n('declined') ? `<span class="lo-note">Proposals answered: ${n('accepted')} accepted, ${n('declined')} declined.</span>` : '';
     const note = LIVE_OWNER.note ? `<span class="lo-note">${esc(LIVE_OWNER.note)}</span>` : '';
-    return `${rows}${note}${done}${LIVE_OWNER.busy ? '' : '<button class="cr ask" data-ltopics="1" type="button">What can I ask?</button>'}`;
+    return `${rows}${note}${applied}${done}${LIVE_OWNER.busy ? '' : '<button class="cr ask" data-ltopics="1" type="button">What can I ask?</button>'}`;
   }
   async function liveKeyLoad() {
     const a = await liveJson('/api/key');

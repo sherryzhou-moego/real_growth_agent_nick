@@ -259,6 +259,23 @@ Search `piece 8` in `web/index.html` (6 marked places). The chat on the right, o
 
 Not in the page: the chat's history after a reload, a list of the answered proposals with their text (only their count shows), editing a proposal before accepting it.
 
+### Apply proposals (December 22, 2026)
+
+Search `apply proposals` in `web/index.html` (2 marked places: the styles and the comment above `LIVE_OWNER`). Accepting a proposal now changes the shop's file for a fixed list of settings (`../docs/handover/apply-proposals-handover.md`). The rows "Proposals" and "The data" above describe the page before this; what changed:
+
+| Part | Where and how |
+|---|---|
+| State | `LIVE_OWNER.confirm`: the preview of the one group B proposal whose confirmation screen is open, or `null`. Kept in the page only: a reload closes the screen and the proposal still waits |
+| An answer | The line under an answer names the setting: "Saved as proposal N: <title>, <old> → <new>" (a step's text shows the title only) |
+| A waiting proposal | `liveOwnerFoot()`: the head shows the setting's `title`, then "New value", then one line on what Accept does: applied right away (group A), a confirmation first (group B), or recorded only (no setting) |
+| Accept | `liveOwnerDecide(id, 'accept')` posts `POST /api/proposals/<id>/accept`. Answer with `applied`: the note says what changed, in which file, and the task's counts after the rebuild. Answer with `needs_confirm`: `preview` goes to `LIVE_OWNER.confirm` and the card becomes the confirmation screen. Answer with `applied: null`: "recorded" |
+| The confirmation screen | Drawn in place of that proposal's card (`.lo-prop.confirm`): the title, Now, New, File, one line per count in `preview.touches`, "Confirm change" (`data-lprop="confirm:<id>"`, posts `/confirm` with `{ seen }` from the preview) and "Cancel" (`data-lprop="cancel:<id>"`, posts nothing) |
+| Applied changes | The card "Applied changes" from `state.json` → `changes` (the newest 5): the summary and "Undo" (`data-lprop="undo:<change id>"`, posts `POST /api/changes/<id>/undo`); "Undone" with the summary struck through; "Changed again since" when `can_undo` is false |
+| The data | `proposals[]` gained `applies`, `setting`, `target`, `group` (A or B), `title`, `new`. New top-level `changes[]`, newest first: `id`, `proposal_id`, `summary`, `file`, `setting`, `applied_at`, `undone`, `can_undo` |
+| Styles | `.lo-prop.confirm`, `.lo-diff`, `.lo-change` |
+
+Labels are English. Not in the page: applied changes beyond the newest 5, the old value of a waiting group A proposal (the answer's line shows it once), a refused request as anything but the agent's fixed sentence.
+
 Still the demo's own content: the task's flow chart, steps, wording and Settings, "Passed on to you" on the Dashboard.
 
 ## Sim-replies (December 22, 2026): "Booked by the agent"

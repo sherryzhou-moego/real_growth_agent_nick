@@ -259,6 +259,23 @@ Schedule 标签现在是预约状态页。它的数据是 `state.json` → `sche
 
 页面里没有：刷新后的聊天历史、带文字的已回答提案清单（只显示数量）、接受前修改提案。
 
+### 提案生效（2026 年 12 月 22 日）
+
+在 `web/index.html` 里搜索 `apply proposals`（2 处标记：样式，以及 `LIVE_OWNER` 上方的注释）。现在接受一条提案会改店铺的文件，范围是固定清单上的设置（`../docs/handover/apply-proposals-handover.md`）。上面的 “Proposals” 和 “The data” 两行描述的是这之前的页面；变化如下：
+
+| 部分 | 在哪里、怎么做 |
+|---|---|
+| 状态 | `LIVE_OWNER.confirm`：当前打开了确认页的那条 B 组提案的预览，或 `null`。只保存在页面里：刷新后确认页关闭，提案仍在等待 |
+| 一条回答 | 回答下面那一行会说出设置的名字：“Saved as proposal N: <标题>, <旧值> → <新值>”（某一步的文案只显示标题） |
+| 等待中的提案 | `liveOwnerFoot()`：开头显示设置的 `title`，然后是 “New value”，再用一行说明点 Accept 会怎样：立刻生效（A 组）、先确认（B 组），或只做记录（没有设置） |
+| Accept | `liveOwnerDecide(id, 'accept')` 发 `POST /api/proposals/<id>/accept`。回答里有 `applied`：提示说明改了什么、在哪个文件、重建之后任务里的数量。回答里有 `needs_confirm`：`preview` 存进 `LIVE_OWNER.confirm`，这张卡片变成确认页。回答里 `applied: null`：“已记录” |
+| 确认页 | 画在这条提案卡片原来的位置（`.lo-prop.confirm`）：标题、Now、New、File、`preview.touches` 里每个数量一行、“Confirm change”（`data-lprop="confirm:<id>"`，带着预览里的 `{ seen }` 发 `/confirm`）和 “Cancel”（`data-lprop="cancel:<id>"`，什么都不发） |
+| 已生效的修改 | 卡片 “Applied changes”，来自 `state.json` → `changes`（最新 5 条）：摘要和 “Undo”（`data-lprop="undo:<修改的 id>"`，发 `POST /api/changes/<id>/undo`）；已撤销的显示 “Undone”，摘要加删除线；`can_undo` 为 false 时显示 “Changed again since” |
+| 数据 | `proposals[]` 多了 `applies`、`setting`、`target`、`group`（A 或 B）、`title`、`new`。新增顶层 `changes[]`，最新的在前：`id`、`proposal_id`、`summary`、`file`、`setting`、`applied_at`、`undone`、`can_undo` |
+| 样式 | `.lo-prop.confirm`、`.lo-diff`、`.lo-change` |
+
+界面文字是英文。页面里没有：最新 5 条之外的已生效修改、等待中的 A 组提案的旧值（回答那一行显示过一次）、被拒绝的请求（只显示 agent 那句固定的话）。
+
 仍是演示自己的内容：任务的流程图、步骤、文案和 Settings，以及 Dashboard 上的 "Passed on to you"。
 
 ## Sim-replies（2026 年 12 月 22 日）：“Booked by the agent”

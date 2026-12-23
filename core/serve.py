@@ -32,8 +32,18 @@ Bound to 127.0.0.1 and nothing else. It serves the files in web/ and these endpo
     POST /api/ask                       the user asks as the shop's owner. Body: {"question": ...}. One model call (one
                                         retry) after the outgoing check; the answer's figures are checked by code. It
                                         cannot act: the only rows it writes are the model log and a proposal
-    POST /api/proposals/<id>/accept     the user's answer to a proposal. Body: {}. It records the answer and changes
-    POST /api/proposals/<id>/decline    nothing else: no rules file, no playbook, no tag list, no guardrail
+    POST /api/proposals/<id>/accept     the user's answer to a proposal (core/changes.py, never core/ask.py). Body: {}.
+                                        A proposal that names a setting of group A (core/settings.py) is applied: one
+                                        value of one shop file changes, then the lead list and the plan are rebuilt.
+                                        Group B: nothing is written; the answer is the second screen (`preview`: old
+                                        value, new value, how many leads it touches, `seen`). A proposal with no
+                                        setting is recorded only
+    POST /api/proposals/<id>/confirm    group B, the second click. Body: {"seen": ...} from the preview; if the file
+                                        changed since, nothing is written. Then as accept for group A
+    POST /api/proposals/<id>/decline    records the answer; changes nothing else. Body: {}
+    POST /api/changes/<id>/undo         puts back the value from before an applied change, then rebuilds. Body: {}.
+                                        Refused when the setting was changed again since. No guardrail, no consent
+                                        rule, no send hour and nothing in shop.yaml can be changed by these four
     POST /api/simulation/reset          the page's "Reset the simulation" button: the same code as `simulate --reset`
                                         (core/simulator.py reset_counts → Ledger.reset_simulated). Body: {}. Simulated
                                         and typed conversations, bookings and tags go; what the user did stays. The
@@ -73,7 +83,7 @@ import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from core import apikey, approval, ask, bookings, chat, content, model, simedit, simulator, tags, writer
+from core import apikey, approval, ask, bookings, changes, chat, content, model, simedit, simulator, tags, writer
 from core.shop import ROOT, Shop
 from core.state import state_path, write_state
 
@@ -96,7 +106,8 @@ _ASK = "/api/ask"                                   # piece 8
 _RESET = "/api/simulation/reset"                    # the page's reset button; the same code as `simulate --reset`
 _FOLLOW_UP = "/api/rules/lead-follow-up"            # the settings dialog: the two numbers of rules.yaml lead_follow_up
 _SIM_CUSTOMERS = "/api/simulation/customers"        # the simulator's customers: the shop's attitudes.yaml, that file only
-_PROPOSAL = re.compile(r"^/api/proposals/([1-9]\d{0,11})/(accept|decline)$")
+_PROPOSAL = re.compile(r"^/api/proposals/([1-9]\d{0,11})/(accept|confirm|decline)$")
+_CHANGE_UNDO = re.compile(r"^/api/changes/([1-9]\d{0,11})/undo$")      # an applied proposal, put back
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -175,7 +186,8 @@ class Handler(SimpleHTTPRequestHandler):
         key = path in (_KEY, _KEY + "/test", _KEY + "/remove")
         talk = _LEAD_CHAT.match(path)
         proposal = _PROPOSAL.match(path)
-        if not found and not cancel and not write and not key and not talk and not proposal and path not in (_BOOKINGS, _ASK, _RESET, _FOLLOW_UP, _SIM_CUSTOMERS):
+        undo = _CHANGE_UNDO.match(path)
+        if not found and not cancel and not write and not key and not talk and not proposal and not undo and path not in (_BOOKINGS, _ASK, _RESET, _FOLLOW_UP, _SIM_CUSTOMERS):
             return self._refuse(404, "not_found", "No such endpoint")
         try:
             length = int(self.headers.get("Content-Length") or "")
@@ -199,8 +211,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self._write(int(write.group(1)), body)
         if talk:
             return self._chat(int(talk.group(1)), talk.group(2), body)
-        if path == _ASK or proposal:
-            return self._ask(body, proposal)
+        if proposal or undo:
+            return self._change(body, proposal, undo)
+        if path == _ASK:
+            return self._ask(body)
         if not found:
             return self._booking(body, int(cancel.group(1)) if cancel else None)
         if not isinstance(body, dict) or set(body) - {"text", "note"} or any(not isinstance(v, str) for v in body.values()):
@@ -271,13 +285,39 @@ class Handler(SimpleHTTPRequestHandler):
         except chat.Refused as err:
             return self._refuse(err.status, err.why, err.message, err.detail)
 
-    # ── the Ask panel (piece 8): answers and proposals. It cannot act; a proposal changes nothing ──
-    def _ask(self, body, proposal):
+    # ── the user's answer to a proposal, and the undo of an applied one (core/changes.py). No model, nobody contacted ──
+    def _change(self, body, proposal, undo):
+        """Accept, confirm or decline a proposal; undo an applied change. core/changes.py writes at most one
+        value of one listed shop file, checked by core/settings.py; after a write the lead list and the plan
+        are rebuilt, as a restart of `serve` would."""
+        action = proposal.group(2) if proposal else "undo"
+        if action == "confirm":
+            if not isinstance(body, dict) or set(body) != {"seen"} or not isinstance(body["seen"], str) or len(body["seen"]) > 64:
+                return self._refuse(400, "bad_fields", "Send the one text field `seen` from the confirmation screen")
+        elif body != {}:
+            return self._refuse(400, "bad_fields", "This takes no fields")
         try:
-            if proposal:
-                if body != {}:
-                    return self._refuse(400, "bad_fields", "This takes no fields")
-                return self._json(200, ask.decide(self.shop, int(proposal.group(1)), proposal.group(2) == "accept"))
+            if action == "undo":
+                out = changes.undo(self.shop, int(undo.group(1)))
+            elif action == "decline":
+                out = changes.decline(self.shop, int(proposal.group(1)))
+            elif action == "confirm":
+                out = changes.confirm(self.shop, int(proposal.group(1)), body["seen"])
+            else:
+                out = changes.accept(self.shop, int(proposal.group(1)))
+        except changes.Refused as err:
+            return self._refuse(err.status, err.why, err.message, err.detail)
+        if out.get("applied") or out.get("undone"):
+            from core import planner
+            with _REBUILD:
+                planner.run(self.shop, quiet=True)
+                state = write_state(self.shop)
+            out["in_task"], out["waiting_for_approval"] = state["task"]["in_task"], len(state["queue"])
+        return self._json(200, out)
+
+    # ── the Ask panel (piece 8): answers and proposals. It cannot act; a proposal changes nothing by itself ──
+    def _ask(self, body):
+        try:
             if not isinstance(body, dict) or set(body) != {"question"} or not isinstance(body["question"], str):
                 return self._refuse(400, "bad_fields", "Send the question as the one text field `question`")
             answer = ask.ask(self.shop, body["question"])

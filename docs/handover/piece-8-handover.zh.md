@@ -13,6 +13,8 @@
 
 ## 现在接受一条提案会发生什么
 
+**同一天稍后有变化**：现在接受一条指明了固定清单上某项设置的提案，会让它生效，并且可以撤销。见 `apply-proposals-handover.md`；下面这段描述的是第 8 块建成时的情况，对没有指明设置的提案仍然成立。
+
 只记录你的回答，别的什么都不做：账本里这一行从 `proposed` 变成 `accepted`（或 `declined`），并记下时间。规则文件、playbook、标签清单、措辞、记忆文件和护栏都不变，也不会重写任何草稿。下一次提问时，Ask 面板能看到提案清单和每条的状态，所以它能告诉你接受过什么；写定时消息和写回复的调用不读提案。要让接受的修改真正生效，需要手动改店铺的文件（`shops/liberty-dog-spa/playbooks/new-lead.yaml`、`rules.yaml`、`playbooks/new-lead.md`）。提案关不掉护栏：护栏是代码，没有任何代码读取提案。
 
 ## 命令（在 growth-agent-runtime/ 下运行）

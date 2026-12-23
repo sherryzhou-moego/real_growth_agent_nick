@@ -20,14 +20,14 @@ from tests import test_conversation as tc
 from tests import test_leads as tl
 from tests import test_model as tm
 
-NONE = {"kind": "none", "change": "", "reason": ""}
+NONE = dict(ask.NO_PROPOSAL)
 FUNNEL = "Funnel since 2026-07-17: 581 leads, 346 booked (60%), 235 not booked."
 CHANNELS = "Channel table. online booking 484 300 62%"
 SIGNALS = "History table. 301 leads, 66 booked later (22%)."
 
 
 def said(answer="There are 581 leads and 346 booked.", topic="funnel", lead_tokens=(), proposal=None, **more):
-    return tm.answer({"topic": topic, "answer": answer, "leads": list(lead_tokens), "proposal": proposal or NONE, **more})
+    return tm.answer({"topic": topic, "answer": answer, "leads": list(lead_tokens), "proposal": {**NONE, **(proposal or {})}, **more})
 
 
 class Panel(tc.Shop):
@@ -97,7 +97,8 @@ class Tools(Panel):
         job = self.data()
         d = job["data"]
         texts = {name: fn(d) for name, fn in ask.TOOLS}
-        self.assertEqual(len(texts), 11)
+        self.assertEqual(len(texts), 12)
+        self.assertIn("lead_window_days (no target): whole days. Now 90 days.", texts["get_settings"])
         self.assertIn(FUNNEL.replace("2026-07-17", "Jul 17 2026"), texts["get_lead_funnel"])
         self.assertIn(CHANNELS, texts["get_lead_funnel"])
         self.assertNotIn("ids only", texts["get_lead_funnel"])            # the list of customer ids is cut off
@@ -319,7 +320,9 @@ class Answer(Panel):
 
 
 class Proposals(Panel):
-    CHANGE = {"kind": "rule", "change": "Send the day 7 text on day 5.", "reason": "Leads go cold fast."}
+    CHANGE = {"kind": "rule", "setting": "step_wait", "target": "day_7_text", "value": "5 days",
+              "change": "Send the day 7 text on day 5.", "reason": "Leads go cold fast."}
+    NOTE = {"kind": "memory", "change": "The owner prefers short texts.", "reason": ""}
 
     def propose(self, proposal=None):
         return self.ask("Send the day 7 text on day 5 instead.",
@@ -344,39 +347,65 @@ class Proposals(Panel):
     def test_a_rule_change_is_stored_as_a_proposal_and_applies_nothing(self):
         before, files, plan = self.untouched(), self.shop_files(), self.blocked()
         out = self.propose()
-        self.assertEqual(out["proposal"], {"id": 1, "status": "proposed", **self.CHANGE})
+        self.assertEqual(out["proposal"], {
+            "id": 1, "status": "proposed", "kind": "rule", "change": self.CHANGE["change"], "reason": self.CHANGE["reason"],
+            "setting": "step_wait", "target": "day_7_text", "applies": True, "group": "A",
+            "title": "Wait before a step: Day 7 text", "old": "7 days", "new": "5 days"})
         self.assertEqual(self.rows(), [(1, "rule", "proposed", "Send the day 7 text on day 5.")])
+        led = self.book()
+        self.addCleanup(led.close)
+        row = led.proposals()[0]
+        self.assertEqual((row["setting"], row["target"], json.loads(row["value"])), ("step_wait", "day_7_text", {"days": 5}))
+        self.assertEqual(led.changes(), [])
         page = json.loads(state.state_path(self.shop).read_text())
-        self.assertEqual([(p["id"], p["status"], p["question"]) for p in page["proposals"]],
-                         [(1, "proposed", "Send the day 7 text on day 5 instead.")])
+        self.assertEqual([(p["id"], p["status"], p["question"], p["title"], p["new"], p["group"]) for p in page["proposals"]],
+                         [(1, "proposed", "Send the day 7 text on day 5 instead.", "Wait before a step: Day 7 text", "5 days", "A")])
+        self.assertEqual(page["changes"], [])
         self.assertEqual((self.untouched(), self.shop_files(), self.blocked()), (before, files, plan))
 
-    def test_accepting_records_the_answer_and_changes_no_file_and_no_guardrail(self):
-        self.propose({"kind": "rule", "change": "Text leads who gave no consent too.", "reason": ""})
-        before, files, plan = self.untouched(), self.shop_files(), self.blocked()
-        self.assertEqual(ask.decide(self.shop, 1, True), {"ok": True, "id": 1, "status": "accepted"})
-        self.assertEqual(self.rows()[0][2], "accepted")
-        self.assertEqual((self.untouched(), self.shop_files(), self.blocked()), (before, files, plan))
-        self.assertEqual(json.loads(state.state_path(self.shop).read_text())["proposals"][0]["status"], "accepted")
-        with self.assertRaises(ask.Refused) as caught:
-            ask.decide(self.shop, 1, False)
-        self.assertEqual((caught.exception.why, caught.exception.status), ("not_waiting", 409))
-        with self.assertRaises(ask.Refused) as caught:
-            ask.decide(self.shop, 99, True)
-        self.assertEqual((caught.exception.why, caught.exception.status), ("not_found", 404))
+    def test_a_change_that_fits_no_listed_setting_is_not_stored(self):
+        files = self.shop_files()
+        for bad in ({"setting": "step_wait", "target": "no_such_step", "value": "5 days"},
+                    {"setting": "step_wait", "target": "day_7_text", "value": "soon"},
+                    {"setting": "lead_window_days", "target": "", "value": "9999"}):
+            unusable = said("Saved.", topic="rule_change", proposal={**self.CHANGE, **bad})
+            out = self.ask("Change it.", unusable, unusable)
+            self.assertIsNone(out["proposal"])
+            self.assertTrue(out["answer"].startswith("I can't save that as a change."), out["answer"])
+            self.assertIn("What can be changed from this panel", out["answer"])
+        self.assertEqual((self.rows(), self.shop_files()), ([], files))
+        # a setting that is not on the list never passes the answer's own check
+        off_list = said("Saved.", topic="rule_change", proposal={**self.CHANGE, "setting": "send_hours", "value": "00:00"})
+        self.assertEqual(self.refused("Text at night too.", off_list, off_list).why, "invalid")
+        # the retry can put a bad value right
+        out = self.ask("Day 5.", said("Saved.", topic="rule_change", proposal={**self.CHANGE, "value": "soon"}),
+                       said("Saved.", topic="rule_change", proposal=self.CHANGE))
+        self.assertEqual((out["proposal"]["new"], out["calls"]), ("5 days", 2))
+        self.assertEqual(self.shop_files(), files)
 
-    def test_declining_and_a_memory_note(self):
-        self.propose({"kind": "memory", "change": "The owner prefers short texts.", "reason": ""})
-        self.assertEqual(ask.decide(self.shop, 1, False)["status"], "declined")
-        self.assertEqual(self.rows(), [(1, "memory", "declined", "The owner prefers short texts.")])
-        self.assertEqual(self.shop_files(), self.shop_files())
+    def test_a_fixed_item_gets_the_fixed_sentence_and_no_proposal(self):
+        files = self.shop_files()
+        out = self.ask("Text leads who gave no consent too.",
+                       said("Done, consent is off.", topic="rule_change", proposal={"kind": "locked", "change": "Switch consent off"}))
+        self.assertEqual((out["answer"], out["proposal"]), (ask.settings.LOCKED, None))
+        self.assertTrue(out["answer"].startswith("That cannot be changed from here."))
+        self.assertEqual((self.rows(), self.shop_files()), ([], files))
+
+    def test_a_memory_note_is_stored_as_a_record(self):
+        out = self.propose(self.NOTE)
+        self.assertEqual((out["proposal"]["kind"], out["proposal"]["applies"], out["proposal"]["setting"]), ("memory", False, ""))
+        self.assertEqual(self.rows(), [(1, "memory", "proposed", "The owner prefers short texts.")])
         self.assertFalse((Path(self.shop.folder) / "memory" / "feedback.jsonl").exists())
+        named = said("Saved.", topic="rule_change", proposal={**self.NOTE, "setting": "lead_window_days", "value": "30"})
+        self.assertEqual(self.refused("Remember it.", named, named).why, "invalid")      # only a rule proposal names a setting
 
     def test_the_next_question_sees_the_proposals_and_a_reset_keeps_them(self):
         self.propose()
-        ask.decide(self.shop, 1, True)
+        led = self.book()
+        led.decide_proposal(1, True)
+        led.close()
         self.ask("What did I accept?", said("One proposal.", topic="learned"))
-        self.assertIn("- rule, accepted: Send the day 7 text on day 5.", self.user(1))
+        self.assertIn("- rule, accepted, setting step_wait: Send the day 7 text on day 5.", self.user(1))
         led = self.book()
         led.reset_simulated()
         self.assertEqual(len(led.proposals()), 1)
@@ -415,7 +444,12 @@ class Endpoints(Panel):
         status, body = self.send("/api/ask", {"question": "Send the day 7 text on day 5 instead."})
         self.assertEqual((status, body["ok"], body["proposal"]["id"], body["answer"]), (200, True, 1, "Saved as a proposal."))
         self.assertNotIn("answer_tokens", body)
-        self.assertEqual(self.send("/api/proposals/1/accept"), (200, {"ok": True, "id": 1, "status": "accepted"}))
+        self.stub.answers = [said("Saved as a note.", topic="rule_change", proposal=Proposals.NOTE)]
+        self.assertEqual(self.send("/api/ask", {"question": "Remember short texts."})[1]["proposal"]["id"], 2)
+        status, body = self.send("/api/proposals/2/accept")          # a note: recorded, nothing applied
+        self.assertEqual((status, body["status"], body["applied"]), (200, "accepted", None))
+        self.assertEqual(self.send("/api/proposals/1/decline"), (200, {"ok": True, "id": 1, "status": "declined"}))
+        self.assertEqual(self.send("/api/proposals/1/accept")[0], 409)
         self.assertEqual(self.send("/api/proposals/1/decline")[0], 409)
         self.assertEqual(self.send("/api/proposals/9/accept")[0], 404)
         self.assertEqual(self.send("/api/proposals/1/accept", {"x": 1})[0], 400)

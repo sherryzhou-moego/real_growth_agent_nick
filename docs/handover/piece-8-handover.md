@@ -13,6 +13,8 @@ Built against `docs/plan.md` sections 0, 1.5, 1.6, 1.7, 1.10, all of section 2 (
 
 ## What accepting a proposal does today
 
+**Changed later the same day**: accepting now applies a proposal that names one of a fixed list of settings, with an undo. See `apply-proposals-handover.md`; the paragraph below describes piece 8 as it was built and still holds for a proposal with no setting.
+
 It records your answer and nothing else: the row in the ledger goes from `proposed` to `accepted` (or `declined`) with the time. No rules file, playbook, tag list, wording, memory file or guardrail changes, and no draft is rewritten. The Ask panel sees the list of proposals with their status at the next question, so it can tell you what you accepted; the calls that write timed messages and replies do not read them. To make an accepted change real, edit the shop's file by hand (`shops/liberty-dog-spa/playbooks/new-lead.yaml`, `rules.yaml`, `playbooks/new-lead.md`). A proposal cannot switch a guardrail off: guardrails are code, and nothing reads a proposal.
 
 ## Commands (from growth-agent-runtime/)

@@ -17,9 +17,12 @@ name, a staff name, a phone, an email, a customer id. A name the user types in t
 replaced by the lead's token before anything leaves (`pseudonymise`).
 
 The Ask panel cannot act. This module calls nothing that approves, sends, books, tags or changes a
-file: its only writes are the model log and a row in `proposals`. A proposal changes nothing; the
-user accepts or declines it in the page (`decide`), and accepting records the answer only. Guardrails
-are code (core/guardrails.py) and no proposal reaches them.
+file: its only writes are the model log and a row in `proposals`. A proposal changes nothing by
+itself. A rule proposal must name one setting from the fixed list of core/settings.py, with a value
+that code checks here before it is stored; anything else is not stored. The user accepts or declines
+it in the page, and it is core/changes.py, never this module and never the model call, that then
+writes the one value. Guardrails are code (core/guardrails.py) and no proposal reaches them: they are
+not on the list, and a request for one gets a fixed sentence.
 """
 import contextlib
 import io
@@ -30,13 +33,14 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from core import apikey, approval, catalog as shop_catalog, content as shop_content, guardrails, handling, knowledge
-from core import leads, ledger, memory, model, outgoing, tools
+from core import leads, ledger, memory, model, outgoing, settings, tools
 from core.shop import Shop
 
 CALL = "ask"
 MAX_QUESTION = 500          # characters of one question
 MAX_ANSWER = 2500
 MAX_CHANGE = 400
+MAX_VALUE = 700             # the new value of a setting, as the model writes it (a step's text is the longest)
 MAX_REASON = 300
 MAX_CALLS = 2               # the call, and one retry when the answer fails a check
 MAX_CARDS = 3               # full lead cards in one request: the leads the question names
@@ -74,12 +78,16 @@ SCHEMA = {
         "leads": {"type": "array", "items": {"type": "string"}},
         "proposal": {
             "type": "object",
-            "properties": {"kind": {"type": "string", "enum": ["none", "rule", "memory"]},
+            "properties": {"kind": {"type": "string", "enum": ["none", "rule", "memory", "locked"]},
+                           "setting": {"type": "string", "enum": ["none"] + list(settings.SETTINGS)},
+                           "target": {"type": "string"}, "value": {"type": "string"},
                            "change": {"type": "string"}, "reason": {"type": "string"}},
-            "required": ["kind", "change", "reason"], "additionalProperties": False},
+            "required": ["kind", "setting", "target", "value", "change", "reason"], "additionalProperties": False},
     },
     "required": ["topic", "answer", "leads", "proposal"], "additionalProperties": False,
 }
+NO_PROPOSAL = {"kind": "none", "setting": "none", "target": "", "value": "", "change": "", "reason": ""}
+_PROPOSAL_KEYS = set(NO_PROPOSAL)
 
 TASK = """# Your task
 
@@ -117,18 +125,33 @@ The user message holds the results of your read tools, already run by code, and 
 ## What you cannot do
 
 You cannot act. You approve nothing, send nothing, book nothing, tag nothing, and change no rule, playbook,
-tag list, wording or guardrail. Never write that you did one of these.
+tag list, wording or guardrail. Never write that you did one of these, or that a setting is changed: a
+proposal is only stored until the owner accepts it.
 - Asked to approve, edit or reject a draft, to book, or to answer a "Needs you" item: say where in the
   page the owner does it (Dashboard, "Needs you", or the lead's drawer).
-- Asked to change a rule, a step, a timing, a wording, or to remember something: put it in `proposal`
-  (`kind` "rule" for a rule, step, timing or wording; "memory" for a thing to remember), `change` = the
-  change in one or two plain sentences, `reason` = why the owner wants it, if they said. Say in `answer`
-  that it is saved as a proposal the owner accepts or declines here, and that accepting records the
-  decision and does not change the rules files by itself. Topic `rule_change`.
-- The guardrails are code and no proposal switches them off: consent, opt-outs, the allowed hours, one
-  timed message per step, catalog prices only, no double booking, the status rules, the check on what
-  goes to a model. Asked to switch one off: say so, and propose nothing (`kind` "none").
-- With no change asked for, `proposal` is {"kind": "none", "change": "", "reason": ""}.
+- Asked to change a rule, a step, a timing or a wording: the tool result `get_settings` lists the only
+  settings that can be changed from here, each with its value now. When the owner's words fit exactly one
+  of them, put it in `proposal`: `kind` "rule", `setting` = its name from the list, `target` = the step id,
+  priority rule or tag key it is about ("" when the setting has none), `value` = the new value in the
+  form the list shows, `change` = the change in one plain sentence, `reason` = why the owner wants it, if
+  they said. One proposal holds one setting; when the owner asks for several, propose the first and say
+  so. Say in `answer` that it is saved as a proposal to accept or decline here, and what accepting does:
+  a setting of the first group is changed in the shop's file as soon as the owner accepts; one of the
+  second group shows a confirmation screen first. Code checks the setting and the value and writes the
+  file; you never do. Topic `rule_change`.
+- When the owner's words fit no setting on the list, or you cannot tell which one or which value: say
+  that this cannot be changed from here and what can, and propose nothing (`kind` "none"). Do not guess a
+  setting.
+- Asked to remember something: `kind` "memory", `setting` "none", `change` = the thing to remember. It is
+  a note the owner accepts or declines; accepting records it and changes no file.
+- Fixed in code, and no proposal changes them: consent and opt-outs, the allowed hours, the frequency
+  caps, one timed message per step, catalog prices only, no double booking, the status rules (angry and
+  complaints go to the owner, unhappy replies are held, a tag alone never suppresses a lead), the check
+  on what goes to a model, real sending, writing to MoeGo, the API key. Asked to change or switch off one
+  of these: `kind` "locked", `setting` "none". The page then shows a fixed sentence, so keep `answer` to
+  one sentence.
+- With no change asked for, `proposal` is {"kind": "none", "setting": "none", "target": "", "value": "",
+  "change": "", "reason": ""}.
 
 ## Out of scope
 
@@ -278,7 +301,7 @@ def open_data(shop: Shop, led: ledger.Ledger, con: sqlite3.Connection, assign_to
         "people": people_of(con, tokens),
         "content": shop_content.load(shop), "catalog": shop_catalog.read(shop), "tag_list": tag_list,
         "signals": leads.signals(monitor, tagged=shop_tags.signal_times(shop)),
-        "actions": led.actions(), "proposals": led.proposals(),
+        "actions": led.actions(), "proposals": led.proposals(), "changes": led.changes(),
         "tz": ZoneInfo(shop.timezone), "now": int(datetime.strptime(monitor["as_of_utc"][:19] + "+0000", "%Y-%m-%d %H:%M:%S%z").timestamp()),
     }
 
@@ -537,14 +560,25 @@ def get_simulated_results(d) -> str:
 
 
 def get_proposals(d) -> str:
-    """Changes the owner asked for here. A proposal changes nothing; accepting records the decision only."""
+    """Changes the owner asked for here, and the ones that were applied to the shop's files. A proposal with
+    no setting is a record only."""
     rows = d["proposals"]
     lines = [f"Proposals so far: {len(rows)}. By status: " + _counts(_tally(r["status"] for r in rows)) + "."]
-    lines += [f"- {r['kind']}, {r['status']}: {r['change']}" for r in rows[-MAX_ROWS:]]
+    lines += [f"- {r['kind']}, {r['status']}" + (f", setting {r['setting']}" if r.get("setting") else ", a record only")
+              + f": {r['change']}" for r in rows[-MAX_ROWS:]]
+    done = d.get("changes") or []
+    lines.append(f"Changes applied to the shop's files from accepted proposals: {len(done)}; undone since: "
+                 f"{sum(1 for c in done if c['undone_at'])}.")
+    lines += [f"- {c['summary']}" + (" (undone)" if c["undone_at"] else "") for c in done[-MAX_ROWS:]]
     return "\n".join(lines)
 
 
-TOOLS = (("get_lead_funnel", get_lead_funnel), ("get_history_signals", get_history_signals),
+def get_settings(d) -> str:
+    """The fixed list of settings a proposal may change, each with its value now (core/settings.py). Read only."""
+    return settings.describe(d["shop"])
+
+
+TOOLS = (("get_settings", get_settings), ("get_lead_funnel", get_lead_funnel), ("get_history_signals", get_history_signals),
          ("list_open_leads", list_open_leads), ("get_drafts", get_drafts), ("get_needs_you", get_needs_you),
          ("get_open_slots", get_open_slots), ("get_bookings", get_bookings),
          ("get_tags_and_statuses", get_tags_and_statuses), ("get_memory", get_memory),
@@ -610,17 +644,24 @@ def validate(result: dict, allowed: set, known_tokens) -> tuple:
     prop = out["proposal"]
     if (out["topic"] not in SCHEMA["properties"]["topic"]["enum"] or not isinstance(out["answer"], str)
             or not isinstance(out["leads"], list) or not isinstance(prop, dict)
-            or set(prop) != {"kind", "change", "reason"} or prop["kind"] not in ("none", "rule", "memory")
-            or not isinstance(prop["change"], str) or not isinstance(prop["reason"], str)):
+            or set(prop) != _PROPOSAL_KEYS or prop["kind"] not in SCHEMA["properties"]["proposal"]["properties"]["kind"]["enum"]
+            or any(not isinstance(prop[k], str) for k in _PROPOSAL_KEYS)):
         return None, "a field of the answer has the wrong form", []
     out["answer"] = out["answer"].strip()
     if out["topic"] == "out_of_scope":
-        return {"topic": "out_of_scope", "answer": OUT_OF_SCOPE, "leads": [], "proposal": {"kind": "none", "change": "", "reason": ""}}, "", []
+        return {"topic": "out_of_scope", "answer": OUT_OF_SCOPE, "leads": [], "proposal": dict(NO_PROPOSAL)}, "", []
+    if prop["kind"] == "locked":                # a guardrail or another fixed item: the fixed sentence, whatever the model wrote
+        return {"topic": "rule_change", "answer": settings.LOCKED, "leads": [], "proposal": dict(NO_PROPOSAL)}, "", []
     if not out["answer"] or len(out["answer"]) > MAX_ANSWER:
         return None, "the answer is empty or too long", []
-    if prop["kind"] != "none" and (not prop["change"].strip() or len(prop["change"]) > MAX_CHANGE or len(prop["reason"]) > MAX_REASON):
+    if prop["kind"] in ("rule", "memory") and (not prop["change"].strip() or len(prop["change"]) > MAX_CHANGE
+                                               or len(prop["reason"]) > MAX_REASON or len(prop["value"]) > MAX_VALUE):
         return None, "the proposal is empty or too long", []
-    said = out["answer"] + " " + prop["change"] + " " + prop["reason"]
+    if prop["kind"] == "rule" and prop["setting"] not in settings.SETTINGS:
+        return None, "a rule proposal must name one setting from the list in get_settings", []
+    if prop["kind"] != "rule" and (prop["setting"] != "none" or prop["target"] or prop["value"]):
+        return None, "only a rule proposal names a setting, a target and a value", []
+    said = out["answer"] + " " + prop["change"] + " " + prop["reason"] + " " + prop["target"] + " " + prop["value"]
     if outgoing._EMAIL.search(said) or outgoing._PHONE.search(said):
         return None, "the answer holds a phone number or an email address", []
     if any(not isinstance(t, str) for t in out["leads"]) or (set(_TOKEN.findall(said)) | set(out["leads"])) - set(known_tokens):
@@ -673,6 +714,7 @@ def ask(shop: Shop, question, client=None) -> dict:
     finally:
         led.close()
     d, request, logs, out, failure = job["data"], job["request"], [], None, None
+    checked, unusable = None, ""        # a rule proposal's setting and value, checked by code; or why it cannot be used
     allowed = allowed_figures(request)
     for _ in range(MAX_CALLS):
         try:
@@ -689,6 +731,13 @@ def ask(shop: Shop, question, client=None) -> dict:
             failure = Refused("model_failed", err.message, [err.code])
             break
         out, problem, bad = validate(result, allowed, set(d["tokens"].values()))
+        checked, unusable = None, ""
+        if out and out["proposal"]["kind"] == "rule":       # the setting, the target and the value, against the fixed list
+            prop = out["proposal"]
+            try:
+                checked = settings.edit(shop, prop["setting"], prop["target"], prop["value"])
+            except settings.Bad as err:
+                out, unusable, problem = None, str(err), "the proposal cannot be used: " + str(err)
         logs.append(dict(outcome="written" if out else ("model_refusal" if problem == "model_refusal" else "invalid"), sent=True,
                          reason=problem + (": " + ", ".join(bad) if bad else ""), model=request["model"], request=json.dumps(request),
                          response=result["text"], stop_reason=result["stop_reason"], usage=result["usage"]))
@@ -699,16 +748,30 @@ def ask(shop: Shop, question, client=None) -> dict:
         request = build(d, job["question"], job["cards"], note=(
             (f"These figures are in no tool result: {', '.join(bad)}. " if bad else f"Problem: {problem}. ")
             + "Answer again. State only figures that stand in a tool result, exactly as they stand, and do no arithmetic."))
+    if unusable and out is None:
+        # The owner asked for a change that is not one listed setting with a usable value: nothing is
+        # stored, and the page says so in fixed words (code's reason, not the model's).
+        failure = None
+        out = {"topic": "rule_change", "leads": [], "proposal": dict(NO_PROPOSAL),
+               "answer": settings.LOCKED if unusable == settings.LOCKED else f"I can't save that as a change. {unusable} {settings.CAN_CHANGE}"}
     proposal = None
     with ledger.session(shop) as led:
         for row in logs:
             led.log_call(CALL, **row)
-        if out and out["proposal"]["kind"] != "none":
+        if out and out["proposal"]["kind"] in ("rule", "memory"):
             pairs = [pair for p in d["people"].values() for pair in approval._scrub_pairs(p)]
             change = memory.scrub(out["proposal"]["change"], pairs)[:MAX_CHANGE]
             reason = memory.scrub(out["proposal"]["reason"], pairs)[:MAX_REASON]
-            pid = led.add_proposal(out["proposal"]["kind"], change, reason, job["question"])
-            proposal = {"id": pid, "kind": out["proposal"]["kind"], "change": change, "reason": reason, "status": "proposed"}
+            proposal = {"kind": out["proposal"]["kind"], "change": change, "reason": reason, "status": "proposed",
+                        "setting": "", "applies": False}
+            if checked is not None:
+                docs = settings.read(shop)
+                proposal.update(setting=checked.setting, target=checked.target, applies=True, group=checked.group,
+                                title=settings.title(docs, checked.setting, checked.target),
+                                old=settings.show(checked.setting, checked.old_value), new=settings.show(checked.setting, checked.new_value))
+            pid = led.add_proposal(proposal["kind"], change, reason, job["question"], setting=proposal["setting"],
+                                   target=proposal.get("target", ""), value=json.dumps(checked.new_value) if checked is not None else "")
+            proposal = {"id": pid, **proposal}
     if failure:
         raise failure
     by_token = {p["token"]: (cid, p) for cid, p in d["people"].items()}
@@ -716,20 +779,12 @@ def ask(shop: Shop, question, client=None) -> dict:
     return {"ok": True, "topic": out["topic"], "topic_label": TOPICS.get(out["topic"], ("",))[0],
             "answer": show(out["answer"], d["people"]), "answer_tokens": out["answer"],
             "leads": [{"token": t, "lead_id": f"c{by_token[t][0]}", "first_name": mask(by_token[t][1]["first"])} for t in out["leads"]],
-            "proposal": proposal and {**proposal, "change": mask(proposal["change"]), "reason": mask(proposal["reason"])},
+            "proposal": proposal and {k: (mask(v) if isinstance(v, str) else v) for k, v in proposal.items()},
             "calls": len(logs)}
 
 
-def decide(shop: Shop, proposal_id, accept: bool) -> dict:
-    """The user's answer to a proposal, from the page. It records the answer and changes nothing else:
-    no rules file, no playbook, no tag list, no guardrail."""
-    with ledger.session(shop) as led:
-        row = led.decide_proposal(proposal_id, accept)
-        if row is None:
-            known = any(p["id"] == proposal_id for p in led.proposals())
-            raise Refused("not_waiting" if known else "not_found",
-                          "This proposal was already answered." if known else "No such proposal.")
-    return {"ok": True, "id": row["id"], "status": row["status"]}
+# The user's answer to a proposal (accept, confirm, decline) and the undo of an applied change are not here:
+# they are core/changes.py, called by the server after the user's click. This module never decides.
 
 
 def topics() -> list:
