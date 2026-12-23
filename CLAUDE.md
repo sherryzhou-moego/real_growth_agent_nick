@@ -81,6 +81,7 @@ core/         code
   tags.py       `tags`: the tag list from sampled threads, tagging of leads (a tag's specifics, one status per customer and the complaint flag), the review file; drops sensitive tags and details
   conversation.py  the agent's side of a conversation: one incoming message, live tags, the reply call and its actions (reply, book, hand off, opt-out, declined), every reply checked before it is delivered
   simulator.py  `simulate`: the customer simulator, its personas, each lead's own clock, `--auto-approve`, `--reset`
+  simedit.py    the page's editor of the simulator's customers: reads and saves the shop's attitudes.yaml, that file only
   chat.py       the page's side of a conversation: the user types as a customer (`typed`), hand-back to the simulator, advance one lead
   ask.py        `ask` and the page's Ask panel: the read tools, one model call, the check on an answer's figures, proposals. It cannot act
   state.py      builds state.json, what the page reads

@@ -2309,6 +2309,20 @@
   .lc-body .sms-bubble.draft { border: 1px dashed var(--n-400); }
   .lc-sys { align-self: center; text-align: center; font-size: 11.5px; line-height: 16px; color: var(--n-600); }
   .lc-foot { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 18px 14px; border-top: 1px solid var(--n-300); }
+  /* 03-live-agent (sim settings): the card "Settings · Simulated customers" on the Memory page */
+  .ls-list { display: flex; flex-direction: column; gap: 10px; }
+  .ls-row { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--n-300); border-radius: 10px; background: var(--n-0); color: var(--n-800); }
+  .ls-row.ls-form { border-color: var(--brand-500); }
+  .ls-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .ls-head b, .ls-form > b { color: var(--n-900); font-weight: 600; }
+  .ls-head code { font-size: 12px; color: var(--n-600); }
+  .ls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 12px; }
+  .ls-fld { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--n-900); }
+  .ls-fld small, .ls-num small { font-weight: 500; color: var(--n-600); }
+  .ls-ticks { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+  .ls-tick, .ls-num { display: inline-flex; gap: 7px; align-items: center; font-size: 12.5px; font-weight: 600; color: var(--n-900); }
+  .ls-num .sp-amt { width: 76px; }
+  .ls-num .ls-sel { width: auto; min-width: 150px; }
   /* 03-live-agent (piece 5): the Settings card's log of what went to the model */
   .lk-call { font-size: 12.5px; line-height: 17px; color: var(--n-800); }
   .lk-call summary { cursor: pointer; padding: 4px 0; }
@@ -3475,7 +3489,7 @@
           <span class="la-btns"><button class="btn btn-secondary btn-sm" data-lklog="1" type="button">${log ? 'Hide the log' : 'Show what went to the model'}</button></span>
           ${log ? (log.failed ? '<span class="la-err">The log could not be read.</span>' : log.calls.length ? `${log.calls.map(call).join('')}${log.system ? `<details class="lk-call"><summary>The instructions every one of these calls starts with (knowledge, then the shop’s content)</summary>${pre(log.system)}</details>` : ''}` : '<span class="la-hint">No call has been made yet.</span>') : ''}
         </div>
-      </section>${liveResetCard()}`;
+      </section>${liveResetCard()}${liveSimCard()}`;
   }
   /* ── 03-live-agent (reset button): the simulation back to its start, to run a demo again. POST /api/simulation/reset {}
      is the same code as `python -m runtime simulate --reset` (core/simulator.py reset_counts → Ledger.reset_simulated).
@@ -3513,6 +3527,149 @@
       await liveFetch();
     } else r.note = { bad: true, text: (a && a.error) || 'The server did not answer. Nothing was reset.' };
     render(); liveActSync();
+  }
+  /* ── 03-live-agent (sim settings): the card "Settings · Simulated customers" on the Memory page. It shows and edits what the
+     customer simulator plays: the customers of the shop's attitudes.yaml and its two settings (simulated leads, reply share).
+     GET /api/simulation/customers → { file, settings, customers, tags, statuses, limits } (core/simedit.py view; made-up text,
+     masked by the server; esc() here). POST the same path with exactly one of { settings }, { customer, replaces }, { remove }
+     (core/simedit.py save): that one file changes, nothing else. No model call. A change applies to the next simulation run.
+     What is typed lives in LIVE_SIM (edit.f, set), so a redraw keeps it. */
+  const LIVE_SIM = { data: null, asked: false, failed: null, open: false, edit: null, set: null, gone: null, busy: false, note: null };
+  const LIVE_SIM_TEXTS = [['background', 'Background', 'Who this person is'], ['wants', 'What they want', 'What they want from the shop'], ['situation', 'Their situation', 'What holds them back or shapes the talk'], ['how_they_reply', 'How they reply', 'What they will say and how the talk should go']];
+  const liveSimBlank = () => ({ key: '', label: '', reply: true, weight: 1, books: false, picks_up_call: true, reply_minutes: 10, quiet_after: 0, first_message: '', background: '', wants: '', situation: '', how_they_reply: '', reaches: { tags: [], status: '', complaint: false } });
+  async function liveSimLoad() {
+    const a = await liveJson('/api/simulation/customers');
+    if (a && a.ok) { LIVE_SIM.data = a; LIVE_SIM.failed = null; }
+    else LIVE_SIM.failed = (a && a.error) || 'The server did not answer. Restart serve: a server started before this card does not have it.';
+    render(); liveActSync();
+  }
+  function liveSimShows(c) {
+    const d = LIVE_SIM.data, name = (list, k) => ((list.find(x => x.key === k) || {}).label || k);
+    const out = c.reaches.tags.map(k => name(d.tags, k));
+    if (c.reaches.status) out.push(name(d.statuses, c.reaches.status));
+    if (c.reaches.complaint) out.push('Complaint');
+    return out;
+  }
+  function liveSimRow(c) {
+    const s = LIVE_SIM, off = s.busy ? ' disabled' : '', shows = liveSimShows(c);
+    if (s.edit && s.edit.was === c.key) return liveSimForm();
+    return `
+        <div class="ls-row">
+          <div class="ls-head"><b>${esc(c.label)}</b><code>${esc(c.key)}</code>
+            <span class="tag ${c.reply ? 'success' : ''}">${c.reply ? 'Replies' : 'Never replies'}</span>
+            ${c.books ? '<span class="tag amber">Means to book</span>' : ''}
+            <span class="la-hint">Weight ${esc(c.weight)}${c.reply ? ` · answers after ${esc(c.reply_minutes)} min · ${c.picks_up_call ? 'picks up a call' : 'does not pick up a call'}${c.quiet_after ? ` · goes quiet once after ${esc(c.quiet_after)} message${c.quiet_after === 1 ? '' : 's'}` : ''}` : ''}</span>
+          </div>
+          <div class="lm-text">
+            ${LIVE_SIM_TEXTS.map(([k, label]) => (c[k] ? `<span><b>${label}:</b> ${esc(c[k])}</span>` : '')).join('')}
+            ${c.first_message ? `<span><b>First message, word for word:</b> ${esc(c.first_message)}</span>` : ''}
+            <span><b>Meant to show:</b> ${shows.length ? shows.map(esc).join(', ') : 'no tag or status'}</span>
+          </div>
+          ${s.gone === c.key ? `
+          <span role="alert"><b>Remove “${esc(c.label)}”?</b> It is deleted from the file. Leads already in a simulated conversation keep it until you reset the simulation.</span>
+          <span class="la-btns"><button class="btn btn-primary btn-sm" data-lsdo="remove-yes" type="button"${off}>Yes, remove</button><button class="btn btn-secondary btn-sm" data-lsdo="remove-no" type="button"${off}>Cancel</button></span>` : `
+          <span class="la-btns">${c.by_hand ? '<span class="la-hint">This one has fields this page does not know: change it in the file.</span>' : `<button class="btn btn-secondary btn-sm" data-lsdo="edit:${esc(c.key)}" type="button"${off}>Edit</button>`}<button class="btn btn-secondary btn-sm la-btn-no" data-lsdo="remove:${esc(c.key)}" type="button"${off}>Remove</button></span>`}
+        </div>`;
+  }
+  function liveSimForm() {
+    const s = LIVE_SIM, d = s.data, f = s.edit.f, L = d.limits, off = s.busy ? ' disabled' : '';
+    const num = (k, label, max, step, hint) => `<label class="ls-num"><span>${label}</span><input class="sp-amt" data-lsf="${k}" type="number" min="0" max="${max}" step="${step}" value="${esc(f[k])}"${off}>${hint ? `<small>${hint}</small>` : ''}</label>`;
+    const tick = (k, label, on) => `<label class="ls-tick"><input type="checkbox" data-lsf="${k}"${on ? ' checked' : ''}${off}> ${label}</label>`;
+    return `
+        <div class="ls-row ls-form">
+          <b>${s.edit.was === null ? 'New kind of customer' : `Editing “${esc(s.edit.label0)}”`}</b>
+          <div class="ls-grid">
+            <label class="ls-fld"><span>Name</span><input class="la-box" data-lsf="label" type="text" maxlength="${L.label}" value="${esc(f.label)}" placeholder="Asks the price"${off}></label>
+            <label class="ls-fld"><span>Key <small>lower-case letters, digits and _</small></span><input class="la-box" data-lsf="key" type="text" maxlength="40" value="${esc(f.key)}" placeholder="asks_price" spellcheck="false"${off}></label>
+          </div>
+          ${LIVE_SIM_TEXTS.map(([k, label, hint]) => `<label class="ls-fld"><span>${label} <small>${hint}</small></span><textarea class="la-box" data-lsf="${k}" rows="2" maxlength="${L.text}"${off}>${esc(f[k])}</textarea></label>`).join('')}
+          <div class="ls-ticks">
+            ${tick('reply', 'Replies', f.reply)}${tick('books', 'Means to book', f.books)}${tick('picks_up_call', 'Picks up a first call', f.picks_up_call)}
+          </div>
+          <div class="ls-ticks">
+            ${num('weight', 'Weight', L.weight, 'any', 'how often this one is used')}${num('reply_minutes', 'Answers after', L.reply_minutes, 1, 'minutes')}${num('quiet_after', 'Goes quiet once after', L.quiet_after, 1, 'own messages; 0 = never')}
+          </div>
+          <label class="ls-fld"><span>First message, word for word <small>optional; sent as it is, with no model call</small></span><input class="la-box" data-lsf="first_message" type="text" maxlength="${L.first_message}" value="${esc(f.first_message)}"${off}></label>
+          <div class="ls-fld"><span>Meant to show <small>a note for you: neither the simulator nor the agent sees it</small></span>
+            <span class="sk-chips">${d.tags.map(t => `<button class="sk-chip ${f.reaches.tags.includes(t.key) ? 'on' : ''}" data-lsdo="tag:${esc(t.key)}" type="button" aria-pressed="${f.reaches.tags.includes(t.key)}"${off}>${esc(t.label)}</button>`).join('')}</span>
+            <span class="ls-ticks"><label class="ls-num"><span>Status</span><select class="sp-amt ls-sel" data-lsf="status"${off}><option value="">None</option>${d.statuses.map(x => `<option value="${esc(x.key)}"${f.reaches.status === x.key ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>${tick('complaint', 'Complaint', f.reaches.complaint)}</span>
+          </div>
+          <span class="la-hint">Write as if speaking to the customer (“You work Monday to Friday…”). <code>{groomer}</code> stands for one of the shop’s groomers. No phone number, no email address: this text goes to the model when the simulation runs.</span>
+          <span class="la-btns"><button class="btn btn-primary btn-sm" data-lsdo="save" type="button"${off}>${s.busy ? 'Saving…' : 'Save'}</button><button class="btn btn-secondary btn-sm" data-lsdo="cancel" type="button"${off}>Cancel</button></span>
+          ${s.note && s.note.bad ? `<span class="la-err" role="status">${esc(s.note.text)}</span>` : ''}
+        </div>`;
+  }
+  function liveSimCard() {
+    const s = LIVE_SIM, d = s.data, off = s.busy ? ' disabled' : '';
+    if (!s.asked) { s.asked = true; liveSimLoad(); }
+    const body = () => {
+      const set = s.set || { leads: d.settings.leads, share: Math.round(d.settings.reply_share * 100) };
+      const n = d.customers.length, talk = d.customers.filter(c => c.reply).length, book = d.customers.filter(c => c.books).length;
+      return `
+          <span><b>What the simulation plays.</b> A change applies to the next simulation run; conversations already recorded are not rewritten (reset the simulation to deal the customers again). No model call is made here.</span>
+          <div class="ls-ticks">
+            <label class="ls-num"><span>Simulated leads</span><input class="sp-amt" data-lsset="leads" type="number" min="1" max="${d.limits.leads}" step="1" value="${esc(set.leads)}"${off}></label>
+            <label class="ls-num"><span>Reply share</span><input class="sp-amt" data-lsset="share" type="number" min="0" max="100" step="1" value="${esc(set.share)}"${off}><small>% of them answer</small></label>
+            <button class="btn btn-secondary btn-sm" data-lsdo="set" type="button"${off}>Save these two</button>
+          </div>
+          <span class="la-hint">Only leads the agent may contact get a simulated customer, so the real number can be lower. The rest of the share gets a customer who never replies.</span>
+          <span class="la-btns"><button class="btn btn-secondary btn-sm" data-lsdo="open" type="button">${s.open ? 'Hide the customers' : `Show the ${n} kinds of customer`}</button><span class="la-hint">${talk} reply, ${n - talk} never ${n - talk === 1 ? 'does' : 'do'}; ${book} mean to book. Kept in <code>${esc(d.file)}</code>.</span></span>
+          ${s.note && !(s.edit && s.note.bad) ? `<span class="${s.note.bad ? 'la-err' : 'la-hint'}" role="status">${esc(s.note.text)}</span>` : ''}
+          ${s.open ? `<div class="ls-list">${d.customers.map(liveSimRow).join('')}${s.edit && s.edit.was === null ? liveSimForm() : `<span class="la-btns"><button class="btn btn-secondary btn-sm" data-lsdo="add" type="button"${off}>Add a kind of customer</button></span>`}</div>` : ''}`;
+    };
+    return `
+      <section class="panel">
+        <div class="sec-divider">Settings · Simulated customers</div>
+        <div class="lm-empty la">${d ? body() : s.failed ? `<span class="la-err">${esc(s.failed)}</span><span class="la-btns"><button class="btn btn-secondary btn-sm" data-lsdo="reload" type="button">Try again</button></span>` : '<span>Reading the customers…</span>'}</div>
+      </section>`;
+  }
+  // What is typed in the card is kept here, with no redraw (the document's input handler calls this).
+  function liveSimType(el) {
+    const s = LIVE_SIM, d = el.dataset;
+    if (d.lsset && s.data) { s.set = s.set || { leads: s.data.settings.leads, share: Math.round(s.data.settings.reply_share * 100) }; s.set[d.lsset] = el.value; return; }
+    if (!d.lsf || !s.edit) return;
+    const f = s.edit.f, k = d.lsf;
+    if (k === 'status') f.reaches.status = el.value;
+    else if (k === 'complaint') f.reaches.complaint = el.checked;
+    else if (el.type === 'checkbox') f[k] = el.checked;
+    else f[k] = el.value;
+  }
+  async function liveSimDo(what) {
+    const s = LIVE_SIM, at = what.indexOf(':'), verb = at < 0 ? what : what.slice(0, at), key = at < 0 ? '' : what.slice(at + 1);
+    if (s.busy) return;
+    const draw = () => { render(); liveActSync(); };
+    if (verb === 'reload') { s.failed = null; draw(); return liveSimLoad(); }
+    if (!s.data) return;
+    if (verb === 'open') { s.open = !s.open; if (!s.open) { s.edit = null; s.gone = null; } return draw(); }
+    if (verb === 'add') { s.edit = { was: null, label0: '', f: liveSimBlank() }; s.gone = null; s.note = null; return draw(); }
+    if (verb === 'edit') {
+      const c = s.data.customers.find(x => x.key === key);
+      if (!c) return;
+      const f = JSON.parse(JSON.stringify(c)); delete f.by_hand;
+      s.edit = { was: key, label0: c.label, f }; s.gone = null; s.note = null; return draw();
+    }
+    if (verb === 'cancel') { s.edit = null; s.note = null; return draw(); }
+    if (verb === 'tag' && s.edit) { const t = s.edit.f.reaches.tags, i = t.indexOf(key); if (i < 0) t.push(key); else t.splice(i, 1); return draw(); }
+    if (verb === 'remove') { s.gone = key; s.edit = null; s.note = null; return draw(); }
+    if (verb === 'remove-no') { s.gone = null; return draw(); }
+    let body, done;
+    if (verb === 'set') {
+      const set = s.set || {}, leads = Number(set.leads === undefined ? s.data.settings.leads : set.leads), share = Number(set.share === undefined ? Math.round(s.data.settings.reply_share * 100) : set.share);
+      if (!Number.isInteger(leads) || leads < 1 || leads > s.data.limits.leads || !(share >= 0 && share <= 100) || String(set.share) === '') { s.note = { bad: true, text: `Simulated leads is a whole number from 1 to ${s.data.limits.leads}; the reply share is 0 to 100.` }; return draw(); }
+      body = { settings: { leads, reply_share: Math.round(share) / 100 } }; done = 'Saved the two settings.';
+    } else if (verb === 'remove-yes' && s.gone) { body = { remove: s.gone }; done = 'Removed.'; }
+    else if (verb === 'save' && s.edit) {
+      const f = s.edit.f, n = k => (String(f[k]).trim() === '' ? NaN : Number(f[k]));
+      const c = { ...f, key: String(f.key).trim(), weight: n('weight'), reply_minutes: n('reply_minutes'), quiet_after: n('quiet_after'), reaches: { tags: f.reaches.tags.slice(), status: f.reaches.status, complaint: !!f.reaches.complaint } };
+      if ([c.weight, c.reply_minutes, c.quiet_after].some(Number.isNaN)) { s.note = { bad: true, text: 'Weight, minutes and “goes quiet after” must be numbers.' }; return draw(); }
+      body = { customer: c, replaces: s.edit.was }; done = `Saved “${f.label}”.`;
+    } else return;
+    s.busy = true; draw();
+    const a = await liveJson('/api/simulation/customers', body);
+    s.busy = false;
+    if (a && a.ok) { s.data = a; s.edit = null; s.gone = null; s.set = null; s.note = { bad: false, text: `${done} Written to ${a.file}. It applies to the next simulation run.` }; }
+    else s.note = { bad: true, text: (a && a.error) || 'The server did not answer. Nothing was saved.' };
+    draw();
   }
   /* ── 03-live-agent (lead follow-up rules): the two real controls of the settings dialog "New lead follow-up".
      The lead window (Who pane, "How long ago") and the wait after the shop's last contact (first step, "Last contact") are the
@@ -7713,6 +7870,7 @@
     if ((e.target.dataset || {}).lafield && LIVE.act) { LIVE.act.value = e.target.value; return; }      // 03-live-agent (piece 3b): kept without a redraw
     if ((e.target.dataset || {}).lkfield) { LIVE.key.value = e.target.value; return; }      // 03-live-agent (piece 5): the API key being typed; cleared on save
     if ((e.target.dataset || {}).lcfield) { LIVE.chat.value = e.target.value; return; }      // 03-live-agent (piece 7b): what is typed as the customer; kept without a redraw
+    if ((e.target.dataset || {}).lsf || (e.target.dataset || {}).lsset) { liveSimType(e.target); return; }      // 03-live-agent (sim settings): kept without a redraw
     const f = flowById(state.panel);
     if (!f || !f.scratch || !(e.target.dataset || {}).bkname) return;
     if (f.draft || e.target.value.trim()) { f.name = e.target.value.trimStart(); render(); }
@@ -9695,6 +9853,7 @@
     if ((t = hit('[data-lkdo]'))) { liveKeyPost(t.dataset.lkdo); return; }
     if (hit('[data-lklog]')) { liveLogToggle(); return; }
     if ((t = hit('[data-lrdo]'))) { liveReset(t.dataset.lrdo); return; }      // 03-live-agent (reset button)
+    if ((t = hit('[data-lsdo]'))) { liveSimDo(t.dataset.lsdo); return; }      // 03-live-agent (sim settings)
     if ((t = hit('[data-lfrule]'))) { const [k, v] = t.dataset.lfrule.split(':'); if (!LIVE.state || LIVE.state.task[k === 'window_days' ? 'work_window_days' : k] !== Number(v)) liveRuleSave({ [k]: Number(v) }); return; }      // 03-live-agent (lead follow-up rules)
     // 03-live-agent (piece 4): the Schedule page. Pick an open time, confirm it as a test booking, or cancel a booking.
     if ((t = hit('[data-lspick]'))) { const [sid, day, m] = t.dataset.lspick.split(':'); LIVE.sched.pick = { staff_id: Number(sid), day, min: Number(m) }; LIVE.sched.note = null; render(); const c = document.getElementById('lsConfirm'); if (c) c.scrollIntoView({ block: 'nearest' }); return; }

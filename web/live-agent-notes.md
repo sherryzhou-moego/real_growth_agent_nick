@@ -289,6 +289,23 @@ The demo's own `t.who.age` is no longer changed from the Who pane; the dialog's 
 
 Checked in a browser on a separate port with the save request answered by a stand-in: both controls render, send the right request and show the answer; no script error. Not checked: a real save, and the page showing 90 days (the `state.json` on disk was older than this piece). Details: `../docs/handover/window-3mo-handover.md`.
 
+## Sim settings (December 22, 2026): the card "Settings · Simulated customers"
+
+A third card on the Memory page, under "Settings · Simulation": `liveSimCard()`, added at the end of `liveSettings()` after `liveResetCard()`. Search `index.html` for `sim settings` (4 marked places); CSS classes start with `ls-`. It shows and edits what the customer simulator plays: the shop's `attitudes.yaml`. Requests: `GET /api/simulation/customers` and `POST /api/simulation/customers` (`core/serve.py` → `core/simedit.py`; see `../docs/handover/sim-settings-handover.md`). No model call.
+
+| What | How |
+|---|---|
+| The data | Not in `state.json`. `liveSimLoad()` reads the GET the first time the card is drawn: `{ file, settings, customers, tags, statuses, limits }`. Every save answers with the same content, which replaces `LIVE_SIM.data`. The server masks the texts; the page puts them through `esc()` |
+| State | `LIVE_SIM = { data, asked, failed, open, edit, set, gone, busy, note }`. `edit = { was, label0, f }` is the form (`was` = the key being edited, `null` for a new one); `set` holds the two numbers while typed; `gone` is the key the user is asked about before a removal |
+| Typing | Form fields carry `data-lsf="<field>"`, the two numbers `data-lsset`. The document's `input` handler calls `liveSimType(el)`, which stores the value with no redraw; the form is drawn from `LIVE_SIM`, so a redraw (the state poll) keeps what was typed |
+| Clicks | One attribute, `data-lsdo`, handled by `liveSimDo(what)`: `open`, `add`, `edit:<key>`, `cancel`, `tag:<key>` (a tag chip in the form), `remove:<key>`, `remove-yes`, `remove-no`, `set` (the two numbers), `save`, `reload` |
+| Saving | `liveSimDo` posts exactly one of `{ settings }`, `{ customer, replaces }`, `{ remove }`. The reply share is typed as a percentage and sent as 0 to 1. A refusal shows the server's sentence and keeps the form open with what was typed |
+| A customer with older fields | `by_hand: true` from the server: the row shows no Edit button, only Remove |
+
+The card does not call `liveFetch()` after a save: nothing in `state.json` changes.
+
+Checked in a browser on port 8793 with the tests' made-up shop in a temporary folder: list, edit, add, remove, the two settings, a refused phone number; no script error. Not checked: a narrow window, and a save against the real shop's file.
+
 ## Preview
 
 `python -m runtime serve` from `growth-agent-runtime/`, then `http://127.0.0.1:8775/`. A `serve` started before a code change still runs the old code (the page is read from disk, the server is not): restart it. From Claude Code: the `growth-agent-web` entry in `../../.claude/launch.json` runs the same command.

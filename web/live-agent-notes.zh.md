@@ -289,6 +289,23 @@ Who 面板不再改 demo 自己的 `t.who.age`；弹窗里的 Ask 面板（“Wh
 
 在另一个端口的浏览器里检查过，保存请求由浏览器里的替身应答：两个控件都能显示、发出正确的请求并显示应答；没有脚本错误。没有检查：真实保存，以及页面显示 90 天（磁盘上的 `state.json` 比这一块旧）。详情：`../docs/handover/window-3mo-handover.md`。
 
+## Sim settings（2026 年 12 月 22 日）：卡片“Settings · Simulated customers”
+
+Memory 页面上的第三张卡片，在“Settings · Simulation”下面：`liveSimCard()`，加在 `liveSettings()` 末尾、`liveResetCard()` 之后。在 `index.html` 里搜索 `sim settings`（4 处标记）；CSS 类以 `ls-` 开头。它显示并编辑顾客模拟器扮演的内容：店铺的 `attitudes.yaml`。请求：`GET /api/simulation/customers` 和 `POST /api/simulation/customers`（`core/serve.py` → `core/simedit.py`；见 `../docs/handover/sim-settings-handover.md`）。不调用模型。
+
+| 内容 | 做法 |
+|---|---|
+| 数据 | 不在 `state.json` 里。卡片第一次绘制时 `liveSimLoad()` 读 GET：`{ file, settings, customers, tags, statuses, limits }`。每次保存的回答内容相同，直接替换 `LIVE_SIM.data`。服务端已遮蔽文字；页面再过一遍 `esc()` |
+| 状态 | `LIVE_SIM = { data, asked, failed, open, edit, set, gone, busy, note }`。`edit = { was, label0, f }` 是表单（`was` = 正在编辑的 key，新顾客为 `null`）；`set` 存正在输入的两个数字；`gone` 是删除前询问用户的那个 key |
+| 输入 | 表单字段带 `data-lsf="<字段>"`，两个数字带 `data-lsset`。文档的 `input` 处理函数调用 `liveSimType(el)`，只存值不重绘；表单从 `LIVE_SIM` 绘制，所以重绘（状态轮询）不会丢掉已输入的内容 |
+| 点击 | 只用一个属性 `data-lsdo`，由 `liveSimDo(what)` 处理：`open`、`add`、`edit:<key>`、`cancel`、`tag:<key>`（表单里的标签按钮）、`remove:<key>`、`remove-yes`、`remove-no`、`set`（两个数字）、`save`、`reload` |
+| 保存 | `liveSimDo` 只发 `{ settings }`、`{ customer, replaces }`、`{ remove }` 三者之一。回复比例按百分比输入，按 0 到 1 发送。被拒绝时显示服务端的那句话，表单保持打开，已输入内容保留 |
+| 带旧字段的顾客 | 服务端给 `by_hand: true`：这一行没有 Edit 按钮，只有 Remove |
+
+保存后卡片不调用 `liveFetch()`：`state.json` 里没有东西变。
+
+在浏览器里检查过，端口 8793，用测试的虚构店铺、临时文件夹：列表、编辑、新增、删除、两个设置、被拒绝的电话号码；没有脚本错误。没有检查：窄窗口，以及对真实店铺文件的保存。
+
 ## 预览
 
 在 `growth-agent-runtime/` 下运行 `python -m runtime serve`，然后打开 `http://127.0.0.1:8775/`。改代码之前启动的 `serve` 仍在跑旧代码（页面是从磁盘读的，服务器不是）：要重启它。在 Claude Code 里：`../../.claude/launch.json` 的 `growth-agent-web` 运行的是同一条命令。

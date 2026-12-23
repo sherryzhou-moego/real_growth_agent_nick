@@ -46,6 +46,15 @@ Bound to 127.0.0.1 and nothing else. It serves the files in web/ and these endpo
                                         (core/content.py save_follow_up), then runs the plan and rewrites state.json,
                                         as a restart of `serve` would. No guardrail can be changed here. No model
 
+    GET  /api/simulation/customers      the Memory page's card "Simulated customers": the customers the simulator plays
+                                        and its two settings, from the shop's attitudes.yaml (core/simedit.py view).
+                                        Made-up text only, masked
+    POST /api/simulation/customers      one change to that file and to nothing else (core/simedit.py save). Body is
+                                        exactly one of {"settings": {"leads", "reply_share"}}, {"customer": {...},
+                                        "replaces": key or null}, {"remove": key}. Every field is checked; a text with
+                                        a phone or an email is refused; the simulator's own loader reads the new text
+                                        before it is written. It applies to the next simulation run. No model
+
 A write is answered only when all of these hold (`_write_ok`):
   - the Host header is this server's own address (the same check as every GET);
   - the Origin header, when the browser sends one, is this server's own origin, and Sec-Fetch-Site,
@@ -64,7 +73,7 @@ import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from core import apikey, approval, ask, bookings, chat, content, model, simulator, tags, writer
+from core import apikey, approval, ask, bookings, chat, content, model, simedit, simulator, tags, writer
 from core.shop import ROOT, Shop
 from core.state import state_path, write_state
 
@@ -86,6 +95,7 @@ _LEAD_CHAT = re.compile(r"^/api/leads/c([1-9]\d{0,15})/(say|hand-back|advance|cl
 _ASK = "/api/ask"                                   # piece 8
 _RESET = "/api/simulation/reset"                    # the page's reset button; the same code as `simulate --reset`
 _FOLLOW_UP = "/api/rules/lead-follow-up"            # the settings dialog: the two numbers of rules.yaml lead_follow_up
+_SIM_CUSTOMERS = "/api/simulation/customers"        # the simulator's customers: the shop's attitudes.yaml, that file only
 _PROPOSAL = re.compile(r"^/api/proposals/([1-9]\d{0,11})/(accept|decline)$")
 
 
@@ -113,6 +123,11 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, {"ok": True, **writer.log_view(self.shop)})
         if path == _ASK + "/topics":      # piece 8: fixed labels and example questions; no data
             return self._json(200, {"ok": True, "topics": ask.topics()})
+        if path == _SIM_CUSTOMERS:        # the simulator's customers: made-up text from the shop's file, masked
+            try:
+                return self._json(200, {"ok": True, **simedit.view(self.shop)})
+            except (simedit.Bad, SystemExit) as err:
+                return self._refuse(409, "bad_file", str(err))
         if path.startswith("/api/"):
             return self.send_error(404)
         if path != "/" and not path.endswith(SERVED_SUFFIXES):
@@ -160,7 +175,7 @@ class Handler(SimpleHTTPRequestHandler):
         key = path in (_KEY, _KEY + "/test", _KEY + "/remove")
         talk = _LEAD_CHAT.match(path)
         proposal = _PROPOSAL.match(path)
-        if not found and not cancel and not write and not key and not talk and not proposal and path not in (_BOOKINGS, _ASK, _RESET, _FOLLOW_UP):
+        if not found and not cancel and not write and not key and not talk and not proposal and path not in (_BOOKINGS, _ASK, _RESET, _FOLLOW_UP, _SIM_CUSTOMERS):
             return self._refuse(404, "not_found", "No such endpoint")
         try:
             length = int(self.headers.get("Content-Length") or "")
@@ -178,6 +193,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._reset(body)
         if path == _FOLLOW_UP:
             return self._follow_up(body)
+        if path == _SIM_CUSTOMERS:
+            return self._sim_customers(body)
         if write:
             return self._write(int(write.group(1)), body)
         if talk:
@@ -277,6 +294,15 @@ class Handler(SimpleHTTPRequestHandler):
             return self._refuse(400, "bad_fields", "This takes no fields")
         done = simulator.reset_counts(self.shop)
         return self._json(200, {"ok": True, "removed": done["removed"], "kept_user_actions": done["kept_user_actions"]})
+
+    # ── the simulator's customers: one change to the shop's attitudes.yaml. No ledger row, no model, nobody contacted ──
+    def _sim_customers(self, body):
+        """core/simedit.py checks every field and writes that one file, or refuses and writes nothing.
+        The change applies to the next simulation run; conversations in the ledger are not rewritten."""
+        try:
+            return self._json(200, {"ok": True, **simedit.save(self.shop, body)})
+        except simedit.Bad as err:
+            return self._refuse(400, "bad_customers", str(err))
 
     # ── the settings dialog: the lead window and the wait after the shop's last contact (rules.yaml) ──
     def _follow_up(self, body):

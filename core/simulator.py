@@ -84,23 +84,34 @@ def brief_of(attitude: dict) -> str:
     return " ".join(lead + " ".join(str(attitude[k]).split()) for k, lead in PARTS if attitude.get(k))
 
 
-def load_attitudes(shop: Shop) -> list:
-    out = _file(shop).get("attitudes") or []
-    if not out or any(not a.get("key") or not brief_of(a) for a in out):
-        raise SystemExit(f"{shop.folder / FILE_NAME} is not usable: every customer needs a key and a description "
+def attitudes_of(doc, where=FILE_NAME) -> list:
+    """The customers of a loaded file. `where` names the file in the refusal. Also used by core/simedit.py
+    to check a text before it is written."""
+    out = (doc.get("attitudes") if isinstance(doc, dict) else None) or []
+    if (not isinstance(out, list) or not out
+            or any(not isinstance(a, dict) or not a.get("key") or not brief_of(a) for a in out)):
+        raise SystemExit(f"{where} is not usable: every customer needs a key and a description "
                          f"(background, wants, situation, how_they_reply)")
     return out
 
 
-def load_settings(shop: Shop) -> dict:
-    """{"leads", "reply_share"} from the file's `settings`, with the defaults above for what is missing."""
-    raw = _file(shop).get("settings") or {}
+def settings_of(doc, where=FILE_NAME) -> dict:
+    """{"leads", "reply_share"} from a loaded file's `settings`, with the defaults above for what is missing."""
+    raw = (doc.get("settings") if isinstance(doc, dict) else None) or {}
     try:
         share = min(1.0, max(0.0, float(raw.get("reply_share", REPLY_SHARE))))
         count = max(1, int(raw.get("leads", LEADS)))
-    except (TypeError, ValueError):
-        raise SystemExit(f"{shop.folder / FILE_NAME}: settings.leads must be a whole number and settings.reply_share a number from 0 to 1")
+    except (TypeError, ValueError, AttributeError):
+        raise SystemExit(f"{where}: settings.leads must be a whole number and settings.reply_share a number from 0 to 1")
     return {"leads": count, "reply_share": share}
+
+
+def load_attitudes(shop: Shop) -> list:
+    return attitudes_of(_file(shop), shop.folder / FILE_NAME)
+
+
+def load_settings(shop: Shop) -> dict:
+    return settings_of(_file(shop), shop.folder / FILE_NAME)
 
 
 def _weight(attitude: dict) -> float:
